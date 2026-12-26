@@ -33,7 +33,7 @@ Continuously detect device changes, without automatically rebooting or installin
 
 **Next / Далее** is disabled unless the selected FEL session responds to a supported chip identification request. No card needs to be present to reach this state; storage operations must separately verify card readiness.
 
-**Preview scope:** USB-level ADB candidate detection only; authorization, identification and ADB commands are planned. Multiple FEL devices must be disconnected until a selector is added. A33 detection does not verify the CINEMOOD board. / **Ограничения preview:** определяется только USB-интерфейс ADB; авторизация, идентификация и команды ADB запланированы. При нескольких FEL-устройствах пока нужно отключить лишние. Проверка A33 не подтверждает модель платы CINEMOOD.
+**Preview scope:** USB-level ADB detection and optional authorized Cubic reboot via an existing local ADB server; native ADB transport is planned. Multiple FEL devices must be disconnected until a selector is added. A33 detection does not verify the CINEMOOD board. / **Ограничения preview:** определяется USB-интерфейс ADB; доступна перезагрузка подтверждённого Cubic через уже запущенный локальный ADB-сервер; собственный транспорт ADB запланирован. При нескольких FEL-устройствах пока нужно отключить лишние. Проверка A33 не подтверждает модель платы CINEMOOD.
 
 ## Screen 2 — Operations / Экран 2 — Операции
 
@@ -76,3 +76,5 @@ Keep progress status and diagnostics visible during work; prevent simultaneous c
 - [ ] Guarded restore using a disposable test card / Восстановление с защитными проверками на тестовой карте.
 - [ ] Portable Windows release with bilingual GUI / Портативный релиз Windows с двуязычным интерфейсом.
 
+
+Versioned EXE releases are published automatically after Windows tests, with SHA-256; previously published binaries are never overwritten. / После тестов Windows автоматически публикуется версионный EXE с SHA-256; ранее опубликованные файлы не перезаписываются.

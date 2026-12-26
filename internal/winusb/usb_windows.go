@@ -28,6 +28,7 @@ var (
  parseGUID=ole.NewProc("CLSIDFromString")
  listSize=cfg.NewProc("CM_Get_Device_Interface_List_SizeW")
  listPaths=cfg.NewProc("CM_Get_Device_Interface_ListW")
+ nodeStatus=cfg.NewProc("CM_Get_DevNode_Status")
  initialize=usb.NewProc("WinUsb_Initialize")
  free=usb.NewProc("WinUsb_Free")
  queryInterface=usb.NewProc("WinUsb_QueryInterfaceSettings")
@@ -53,15 +54,6 @@ func prop(h uintptr,d *devInfo,kind uintptr)[]string{
  return strings16(b[:need/2])
 }
 func first(b []string)string{if len(b)>0{return b[0]};return ""}
-func idsMatch(ids []string,prefix string)bool{
- for _,s:=range ids{
-  s=strings.ToUpper(s)
-  if s==prefix||strings.HasPrefix(s,prefix+"&"){return true}
- }
- return false
-}
-type Device struct{ Instance, Service, Name string; GUIDs []string }
-type Inventory struct { FEL []Device; ADB int }
 func registryGUIDs(h uintptr,d *devInfo)[]string{
  var out []string
  for _,which:=range []uintptr{1,2}{
@@ -76,9 +68,38 @@ func registryGUIDs(h uintptr,d *devInfo)[]string{
  }
  return out
 }
-// Scan includes devices without a functional driver, so the GUI can explain setup.
+func deviceID(h uintptr,d *devInfo)(string,error){
+ id:=make([]uint16,1024)
+ r,_,e:=getID.Call(h,uintptr(unsafe.Pointer(d)),uintptr(unsafe.Pointer(&id[0])),uintptr(len(id)),0)
+ if r==0{return "",fmt.Errorf("SetupDiGetDeviceInstanceId: %w",e)}
+ return syscall.UTF16ToString(id),nil
+}
+func guidString(g guid)string{
+ return fmt.Sprintf("{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",g.D1,g.D2,g.D3,g.D4[0],g.D4[1],g.D4[2],g.D4[3],g.D4[4],g.D4[5],g.D4[6],g.D4[7])
+}
+// Registered interface instances catch vendor ADB drivers whose compatible
+// IDs do not expose FF/42/01. They are present interfaces, not stale drivers.
+func adbInterfaceIDs()map[string]bool{
+ ids:=map[string]bool{}
+ var g guid
+ r,_,_:=parseGUID.Call(uintptr(unsafe.Pointer(w(ADBGUID))),uintptr(unsafe.Pointer(&g)))
+ if r!=0{return ids}
+ h,_,_:=getDevs.Call(uintptr(unsafe.Pointer(&g)),0,0,0x12)
+ if h==^uintptr(0){return ids}
+ defer destroy.Call(h)
+ for i:=uintptr(0);;i++{
+  d:=devInfo{};d.Size=uint32(unsafe.Sizeof(d))
+  r,_,_:=enumDev.Call(h,i,uintptr(unsafe.Pointer(&d)))
+  if r==0{break}
+  if id,e:=deviceID(h,&d);e==nil{ids[strings.ToUpper(id)]=true}
+ }
+ return ids
+}
+// Scan includes present USB devnodes even without a driver and checks actual
+// Config Manager problem codes instead of treating all unrelated USB devices as FEL.
 func Scan()(Inventory,error){
  var result Inventory
+ adbIDs:=adbInterfaceIDs()
  h,_,e:=getDevs.Call(0,uintptr(unsafe.Pointer(w("USB"))),0,0x06)
  if h==^uintptr(0){return result,fmt.Errorf("SetupDiGetClassDevs: %w",e)}
  defer destroy.Call(h)
@@ -89,16 +110,35 @@ func Scan()(Inventory,error){
    if e==syscall.Errno(259){break}
    return result,fmt.Errorf("SetupDiEnumDeviceInfo: %w",e)
   }
+  instance,e:=deviceID(h,&d);if e!=nil{continue}
   hardware:=prop(h,&d,1)
-  if !idsMatch(hardware,"USB\\VID_1F3A&PID_EFE8"){
-   if idsMatch(prop(h,&d,2),"USB\\CLASS_FF&SUBCLASS_42&PROT_01"){result.ADB++}
-   continue
-  }
-  id:=make([]uint16,1024)
-  r,_,e=getID.Call(h,uintptr(unsafe.Pointer(&d)),uintptr(unsafe.Pointer(&id[0])),uintptr(len(id)),0)
-  if r==0{return result,fmt.Errorf("SetupDiGetDeviceInstanceId: %w",e)}
+  compatible:=prop(h,&d,2)
+  service:=first(prop(h,&d,4))
   name:=first(prop(h,&d,12));if name==""{name=first(prop(h,&d,0))}
-  result.FEL=append(result.FEL,Device{syscall.UTF16ToString(id),first(prop(h,&d,4)),name,registryGUIDs(h,&d)})
+  class:=first(prop(h,&d,7))
+  var flags,problem uint32
+  ret,_,_:=nodeStatus.Call(uintptr(unsafe.Pointer(&flags)),uintptr(unsafe.Pointer(&problem)),uintptr(d.Inst),0)
+  known:=ret==0
+  if !known||flags&0x400==0{problem=0} // DN_HAS_PROBLEM
+  ev:=usbEvidence{instance:instance,hardware:hardware,compatible:compatible,name:name,class:class,classGUID:guidString(d.Class),adbInterface:adbIDs[strings.ToUpper(instance)],problem:problem}
+  kind:=classify(ev)
+  // A registered interface GUID in the device registry can supplement the
+  // interface enumeration, including alternate vendor WinUSB INF files.
+  var guids []string
+  if kind=="fel"||kind=="adb"||strings.EqualFold(service,"WinUSB"){
+   guids=registryGUIDs(h,&d)
+   if kind!="fel"&&!ev.adbInterface{
+    for _,g:=range guids{if strings.EqualFold(g,ADBGUID){ev.adbInterface=true;kind=classify(ev);break}}
+   }
+  }
+  if kind==""{continue}
+  dev:=Device{Instance:instance,Service:service,Name:name,HardwareID:first(hardware),GUIDs:guids,Problem:problem,StatusKnown:known,Started:flags&0x8!=0}
+  if dev.HardwareID==""{
+   // Show the hardware part of the instance, not the serial or instance suffix.
+   parts:=strings.Split(instance,"\\")
+   if len(parts)>=2{dev.HardwareID=parts[0]+"\\"+parts[1]}
+  }
+  switch kind{case "fel":result.FEL=append(result.FEL,dev);case "adb":result.ADB=append(result.ADB,dev);case "unknown":result.Unknown=append(result.Unknown,dev)}
  }
  return result,nil
 }

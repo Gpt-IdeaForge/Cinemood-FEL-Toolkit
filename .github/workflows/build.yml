@@ -2,10 +2,15 @@ name: Windows build
 
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: windows-release-main
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -13,25 +18,70 @@ jobs:
     env:
       CGO_ENABLED: "0"
       GOARCH: amd64
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: false
-      - name: Test protocol and compile Windows packages
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $v = (Get-Content internal/buildinfo/version.txt -Raw).Trim()
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version: $v" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Test protocol, device detection and compile Windows packages
         run: go test ./...
       - name: Vet
         run: go vet ./...
       - name: Build portable Windows application
+        shell: pwsh
         run: |
+          $v = (Get-Content internal/buildinfo/version.txt -Raw).Trim()
+          $name = "Cinemood-FEL-Toolkit-v$v-x64.exe"
           New-Item -ItemType Directory -Force dist
-          go build -trimpath -ldflags="-s -w -H=windowsgui" -o dist/Cinemood-FEL-Toolkit.exe ./cmd/toolkit
+          go build -trimpath -ldflags="-s -w -H=windowsgui" -o "dist/$name" ./cmd/toolkit
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          (Get-FileHash dist/Cinemood-FEL-Toolkit.exe -Algorithm SHA256).Hash | Set-Content dist/SHA256.txt
-          Copy-Item README.md,README.en.md dist/
+          $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -NoNewline -Encoding ascii "dist/$name.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: Cinemood-FEL-Toolkit-windows-x64
+          name: Cinemood-FEL-Toolkit-v${{ steps.version.outputs.version }}-x64
           path: dist/
           if-no-files-found: error
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cinemood-FEL-Toolkit-v${{ needs.build.outputs.version }}-x64
+          path: dist
+      - name: Publish versioned executable and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          exe="Cinemood-FEL-Toolkit-$tag-x64.exe"
+          test -s "dist/$exe"
+          test -s "dist/$exe.sha256"
+          (cd dist && sha256sum --check "$exe.sha256")
+          # Never overwrite previously published binaries for the same version.
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; existing files are unchanged."
+            exit 0
+          fi
+          gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Cinemood FEL Toolkit $tag" --prerelease \
+            --notes "Windows x64 portable preview. Download the EXE directly. No installation required. / Портативная предварительная версия Windows x64. Скачайте EXE напрямую. Установка не требуется."
