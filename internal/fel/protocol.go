@@ -1,4 +1,4 @@
-// Package fel implements the read-only version request of the Allwinner USB BootROM protocol.
+// Package fel implements the Allwinner USB BootROM protocol and A33 word access.
 package fel
 
 import (

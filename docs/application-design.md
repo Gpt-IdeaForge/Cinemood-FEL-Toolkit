@@ -37,7 +37,7 @@ Continuously detect device changes, without automatically rebooting or installin
 
 ## Screen 2 — Operations / Экран 2 — Операции
 
-The preview contains only a connection confirmation on this screen; the actions below are planned. / В preview на этом экране есть только подтверждение подключения; перечисленные ниже действия запланированы.
+The preview implements power monitoring, PMIC shutdown and A33 watchdog reset; SD operations are planned. / В preview реализованы мониторинг питания, выключение PMIC и сброс A33 через watchdog; операции с SD запланированы.
 
 Keep the connection status, selected device, processor, and storage readiness visible. Show the real current mode (FEL or a verified temporary helper/USB Mass Storage); do not retain a stale FEL indicator after a mode change.
 
@@ -49,8 +49,8 @@ Planned actions / Запланированные действия:
 - **Restore image / Восстановить образ** — IMG/IMA, later streamed IMZ support; capacity validation and deliberate destructive-operation confirmation.
 - **Connect as USB disk / Подключить как USB-диск** — export the identified internal SD in read-only mode first; writable export must be explicitly requested and guarded.
 - **Card diagnostics / Диагностика карты** — identification, capacity, read-only sector test and error details.
-- **Battery diagnostics / Диагностика аккумуляторов** — voltage, current, estimated state of charge with validity indicator.
-- **Reboot / Перезагрузить**, **Power off / Выключить**, **Back / Назад** — only when the current mode permits a verified operation.
+- **Battery diagnostics / Диагностика аккумуляторов** — voltage, current, estimated state of charge with validity indicator (basic monitoring implemented / базовый мониторинг реализован).
+- **Reboot / Перезагрузить**, **Power off / Выключить**, **Back / Назад** — implemented for verified A33 FEL; PMIC ID checked before shutdown. / Реализованы для проверенного A33 FEL; перед выключением проверяется ID PMIC.
 
 Keep progress status and diagnostics visible during work; prevent simultaneous conflicting operations. Never indicate success for an incomplete transfer. Support cancellation at safe boundaries; explain that interrupted restore may leave the card unbootable. / Показывать реальный прогресс и ошибки, блокировать конфликтующие операции, обеспечивать безопасную отмену, предупреждать о незагрузочной карте при прерванном восстановлении.
 

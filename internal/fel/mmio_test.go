@@ -1,0 +1,57 @@
+package fel
+
+import (
+ "bytes"
+ "encoding/binary"
+ "testing"
+)
+
+func ackBytes()[]byte{return unhex("41575553000000000000000000")}
+func statusBytes()[]byte{return unhex("ffff000000000000")}
+func readReply(b []byte)[]byte{return bytes.Join([][]byte{ackBytes(),b,ackBytes(),statusBytes(),ackBytes()},nil)}
+func writeReply()[]byte{return bytes.Join([][]byte{ackBytes(),ackBytes(),statusBytes(),ackBytes()},nil)}
+func exeReply()[]byte{return bytes.Join([][]byte{ackBytes(),statusBytes(),ackBytes()},nil)}
+func helperImage()[]byte{b:=make([]byte,scratchSize);for i,w:=range wordHelper{binary.LittleEndian.PutUint32(b[i*4:],w)};return b}
+func initReply(old []byte)[]byte{return bytes.Join([][]byte{readReply(old),writeReply(),readReply(helperImage())},nil)}
+func reqBytes(cmd,address,length uint32)[]byte{
+ b:=make([]byte,16);binary.LittleEndian.PutUint32(b,cmd);binary.LittleEndian.PutUint32(b[4:],address);binary.LittleEndian.PutUint32(b[8:],length)
+ return append(header(16,0x12),b...)
+}
+func TestWordSessionAndRestore(t *testing.T){
+ old:=bytes.Repeat([]byte{0x42},scratchSize)
+ input:=bytes.Join([][]byte{initReply(old),writeReply(),exeReply(),readReply(unhex("78563412")),writeReply(),exeReply(),writeReply(),readReply(old)},nil)
+ m:=&mock{input:bytes.NewReader(input)}
+ s,e:=NewMMIO(m,Version{SoC:A33,Protocol:1});if e!=nil{t.Fatal(e)}
+ v,e:=s.Read32(0x01f0340c);if e!=nil||v!=0x12345678{t.Fatalf("%08x %v",v,e)}
+ if e=s.Write32(0x01f03404,0x050b);e!=nil{t.Fatal(e)}
+ if e=s.Close();e!=nil{t.Fatal(e)}
+ out:=m.output.Bytes()
+ for _,want:=range [][]byte{
+  reqBytes(0x103,0x1000,64),reqBytes(0x101,0x1000,64),reqBytes(0x101,0x1028,12),reqBytes(0x102,0x1000,0),reqBytes(0x103,0x1030,4),
+  unhex("0c34f0010000000000000000"),unhex("0434f001010000000b050000"),old,
+ }{if !bytes.Contains(out,want){t.Fatalf("missing request %x",want)}}
+ if m.input.Len()!=0{t.Fatal("unconsumed response")}
+}
+func TestFinalCommandNoRestoreOrRetry(t *testing.T){
+ old:=make([]byte,scratchSize)
+ // Execution request itself is dispatched, but the expected disconnect
+ // means no acknowledgement arrives.
+ m:=&mock{input:bytes.NewReader(append(initReply(old),writeReply()...))}
+ s,e:=NewMMIO(m,Version{SoC:A33,Protocol:1});if e!=nil{t.Fatal(e)}
+ sent,e:=s.WriteFinal32(0x01c20cb8,1);if !sent||e==nil{t.Fatalf("%v %v",sent,e)}
+ n:=m.output.Len()
+ if e=s.Close();e!=nil{t.Fatal(e)}
+ if _,e=s.WriteFinal32(0x01c20cb8,1);e==nil{t.Fatal("terminal session accepted second write")}
+ if n!=m.output.Len(){t.Fatal("a command was repeated after disconnect")}
+}
+func TestBadHelperNeverExecuted(t *testing.T){
+ old:=make([]byte,scratchSize);bad:=helperImage();bad[0]^=1
+ input:=bytes.Join([][]byte{readReply(old),writeReply(),readReply(bad),writeReply(),readReply(old)},nil)
+ m:=&mock{input:bytes.NewReader(input)}
+ if _,e:=NewMMIO(m,Version{SoC:A33,Protocol:1});e==nil{t.Fatal("accepted corrupt helper")}
+ if bytes.Contains(m.output.Bytes(),reqBytes(0x102,0x1000,0)){t.Fatal("executed corrupt helper")}
+}
+func TestWrongChipNoAccess(t *testing.T){
+ m:=&mock{input:bytes.NewReader(nil)}
+ if _,e:=NewMMIO(m,Version{SoC:0x1680,Protocol:1});e==nil||m.output.Len()!=0{t.Fatal("unexpected MMIO access")}
+}

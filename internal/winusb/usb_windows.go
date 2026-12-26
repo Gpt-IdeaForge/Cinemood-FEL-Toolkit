@@ -167,22 +167,24 @@ func paths(d Device)([]string,error){
 type interfaceDescriptor struct{ Length,Type,Number,Alternate,Endpoints,Class,Subclass,Protocol,Index byte }
 type pipeInfo struct{ Kind uint32; ID uint8; _ uint8; MaxPacket uint16; Interval uint8; _ [3]byte }
 type Transport struct{ file syscall.Handle; h uintptr; in,out byte }
-func Open(d Device)(*Transport,error){return openDevice(d,false)}
+func Open(d Device)(*Transport,error){return openDevice(d,false,false)}
+// OpenExclusive is used for operations that change SoC registers or SRAM.
+func OpenExclusive(d Device)(*Transport,error){return openDevice(d,false,true)}
 // OpenADB checks the actual interface descriptor before opening an ADB session;
 // a generic Android setup class or a fastboot interface must never receive ADB messages.
-func OpenADB(d Device)(*Transport,error){d.GUIDs=append(append([]string{},d.GUIDs...),ADBGUID);return openDevice(d,true)}
-func openDevice(d Device, adb bool)(*Transport,error){
+func OpenADB(d Device)(*Transport,error){d.GUIDs=append(append([]string{},d.GUIDs...),ADBGUID);return openDevice(d,true,true)}
+func openDevice(d Device, adb, exclusive bool)(*Transport,error){
  if !strings.EqualFold(d.Service,"WinUSB"){return nil,fmt.Errorf("WinUSB driver not active")}
  ps,e:=paths(d);if e!=nil{return nil,e}
  var last error
  for _,p:=range ps{
-  t,e:=openPath(p,adb);if e==nil{return t,nil};last=e
+  t,e:=openPath(p,adb,exclusive);if e==nil{return t,nil};last=e
  }
  return nil,last
 }
-func openPath(path string,adb bool)(*Transport,error){
+func openPath(path string,adb,exclusive bool)(*Transport,error){
  share:=uint32(3)
- if adb{share=0} // do not share the ADB wire session with another host
+ if exclusive{share=0} // do not share active protocol operations with another host
  f,e:=syscall.CreateFile(w(path),0xc0000000,share,nil,3,0x40000000,0)
  if e!=nil{return nil,fmt.Errorf("CreateFile: %w",e)}
  t:=&Transport{file:f}

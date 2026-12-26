@@ -19,8 +19,8 @@ const guide="https://github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit"
 var appVersion=buildinfo.Version
 var windowTitle="Cinemood FEL Toolkit v"+appVersion
 const (
- wmDestroy=2;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
- idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109
+ wmDestroy=2;wmClose=0x10;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
+ idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112
 )
 var(
  user=syscall.NewLazyDLL("user32.dll")
@@ -28,6 +28,7 @@ var(
  gdi=syscall.NewLazyDLL("gdi32.dll")
  shell=syscall.NewLazyDLL("shell32.dll")
  create=user.NewProc("CreateWindowExW")
+ destroyWindow=user.NewProc("DestroyWindow")
  def=user.NewProc("DefWindowProcW")
  setText=user.NewProc("SetWindowTextW")
  send=user.NewProc("SendMessageW")
@@ -142,7 +143,11 @@ func initUI(){
  label("instructions",27,169,756,29,titleFont)
  link("recommendationLink",idLink,27,209,740,29)
  button("reboot",idReboot,27,207,259,40)
+ button("monitor",idMonitor,27,207,272,40)
+ button("poweroff",idPowerOff,311,207,224,40)
+ button("restart",idRestart,547,207,235,40)
  label("body",27,244,756,180,font)
+ add("powerlog","EDIT",0x00a10844,0,27,351,756,70,smallFont) // read-only scrollable sample history
  button("next",idNext,641,433,141,39)
  link("back",idBack,27,433,120,39)
  label("rule2",26,488,756,1,smallFont)
@@ -164,7 +169,7 @@ func viewFor(r result) connectionView {
   v.status=tr("●  FEL с драйвером · Allwinner A33","●  FEL with driver · Allwinner A33")
   v.detail=fmt.Sprintf("USB 1F3A:EFE8  |  WinUSB  |  SoC 0x%04X  |  FEL %d\r\nScratchpad: 0x%08X",r.ver.SoC,r.ver.Protocol,r.ver.Scratchpad)
   v.heading=tr("Устройство готово","Device ready")
-  v.body=tr("Соединение подтверждено ответом BootROM.\r\nНажмите «Далее», чтобы перейти к операциям.\r\nНаличие SD-карты не требуется.\r\nМодель платы CINEMOOD пока не проверена; команды записи отключены.","The BootROM response confirms the connection.\r\nClick Next to continue to operations.\r\nAn SD card is not required.\r\nThe CINEMOOD board model is not yet verified; writes are disabled.")
+  v.body=tr("Соединение подтверждено ответом BootROM.\r\nНажмите «Далее», чтобы перейти к операциям.\r\nНаличие SD-карты не требуется.\r\nОперации с SD-картой пока отключены.","The BootROM response confirms the connection.\r\nClick Next to continue to operations.\r\nAn SD card is not required.\r\nSD-card operations are not yet available.")
  case "driver":
   v.status=tr("●  FEL без драйвера WinUSB","●  FEL without WinUSB driver")
   v.detail=tr("USB 1F3A:EFE8  |  Драйвер: ","USB 1F3A:EFE8  |  Driver: ")+r.driver
@@ -265,17 +270,26 @@ func render(){
  text("version","v"+appVersion)
  r:=last
  ready:=r.state=="ready"&&!dirty
- if page==2&&!ready{page=1}
+ if page==2&&!ready&&powerKind==""{page=1;clearPowerHistory()}
  visible("back",page==2);visible("next",page==1)
+ enabled("back",powerKind=="")
+ for _,name:=range []string{"monitor","poweroff","restart"}{visible(name,page==2)}
+ text("monitor",tr("Мониторинг питания","Power monitoring"))
+ if powerKind=="monitor"{text("monitor",tr("Остановить мониторинг","Stop monitoring"))}
+ text("poweroff",tr("Выключение","Power off"))
+ text("restart",tr("Перезагрузка","Restart"))
+ enabled("monitor",page==2&&((ready&&powerKind=="")||(powerKind=="monitor"&&!powerStopping)))
+ enabled("poweroff",page==2&&ready&&powerKind=="")
+ enabled("restart",page==2&&ready&&powerKind=="")
  // Do not flicker the button during ordinary USB polling. Clicking it always
  // requests a fresh successful VERSION response before entering page 2.
  enabled("next",ready&&!advancePending)
- if busy&&dirty{r=result{}}
+ if dirty&&(busy||powerKind!=""){r=result{}}
  if rebootPending{r=result{state:"adb_connecting"}}else if time.Now().Before(transitionUntil)&&(r.state==""||r.state=="none"||strings.HasPrefix(r.state,"adb")){r=result{state:"transition"}}
  v:=viewFor(r)
  if page==2{
-  v.heading=tr("Операции с устройством","Device operations")
-  v.body=tr("Сохранение образа, восстановление, USB-диск и диагностика карты — в разработке.\r\nВ этой версии доступна только проверка соединения.","Image backup, restore, USB disk and card diagnostics are in development.\r\nThis version supports connection verification only.")
+  v.heading=tr("Управление питанием","Power management")
+  v.body=powerBody()
   v.linkText="";v.linkURL="";v.adbAction=false
  }
  if advancePending{
@@ -288,7 +302,18 @@ func render(){
  text("recommendationLink",v.linkText)
  visible("recommendationLink",v.linkURL!="")
  visible("reboot",v.adbAction);enabled("reboot",activeADB)
- if v.adbAction&&v.linkURL!=""{
+ showLog:=page==2&&len(powerHistory)>0&&(powerKind==""||powerKind=="monitor")
+ visible("powerlog",showLog)
+ if showLog{
+  log:=formatPowerLog()
+  if log!=lastPowerLog{
+   text("powerlog",log);lastPowerLog=log
+   end:=uintptr(len(syscall.StringToUTF16(log))-1)
+   send.Call(controls["powerlog"],0xb1,end,end) // EM_SETSEL
+   send.Call(controls["powerlog"],0xb7,0,0) // EM_SCROLLCARET
+  }
+  place("body",27,263,756,86)
+ }else if page==2{place("body",27,266,756,153)}else if v.adbAction&&v.linkURL!=""{
   place("recommendationLink",27,251,740,29);place("body",27,287,756,132)
  }else{
   place("recommendationLink",27,209,740,29)
@@ -353,7 +378,7 @@ func scan(blocked string)result{
   return result{state:"none"}
  }
  d:=inv.FEL[0]
- key:=d.Instance+"|"+d.Service+"|"+strings.Join(d.GUIDs,",")
+ key:=felKey(d)
  r:=result{key:key,driver:d.Service,problem:d.Problem}
  if !strings.EqualFold(d.Service,"WinUSB")||d.Problem==28{
   r.state="driver";if r.driver==""{r.driver="—"};return r
@@ -399,6 +424,7 @@ func selectADBTarget(targets []adbTarget)(adbTarget,bool){
  return adbTarget{},false
 }
 func startScan(force bool){
+ if powerKind!=""{return}
  if busy{if force{dirty=true};return}
  busy=true
  if force{lastError="";dirty=true}
@@ -410,6 +436,7 @@ func startScan(force bool){
  render()
 }
 func tick(){
+ handlePowerEvents()
  select{
  case r:=<-rebootResults:
   rebootPending=false
@@ -426,17 +453,18 @@ func tick(){
  select{
  case r:=<-results:
   busy=false
-  if r.generation!=generation{startScan(true);return}
+  if r.generation!=generation{if powerKind!=""&&!powerStarted{powerKind="";powerStopping=false};startScan(true);return}
   if r.state=="blocked"&&r.key==last.key{r=last}
   if r.state=="error"{lastError=r.key}else if r.state!="blocked"&&r.key!=lastError{lastError=""}
   last=r
   lastCompleted=time.Now()
   if dirty{dirty=false}
-  if advancePending{advancePending=false;if r.state=="ready"{page=2}}
+  if advancePending{advancePending=false;if r.state=="ready"{page=2;clearPowerHistory()}}
   render()
  default:
  }
- if !busy&&time.Since(lastCompleted)>time.Second{startScan(false)}
+ maybeStartPower()
+ if powerKind==""&&!busy&&time.Since(lastCompleted)>time.Second{startScan(false)}
 }
 func openURL(url string){
  if url=="device-manager"{
@@ -448,13 +476,28 @@ func openURL(url string){
 }
 func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
  switch m{
+ case wmClose:
+  if powerKind!=""{
+   if powerKind=="monitor"{
+    if !powerStarted{powerKind="";destroyWindow.Call(h)}else{closingAfterPower=true;stopMonitor()}
+   }else{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь завершения операции.","Wait for the operation to finish.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30)}
+   return 0
+  }
+  destroyWindow.Call(h);return 0
  case wmDestroy:
   killTimer.Call(h,1);postQuit.Call(0);return 0
  case wmTimer:
   tick();return 0
  case wmDeviceChange:
   // Invalidate immediately and let the next scan verify the current connection.
-  generation++;last=result{};lastError="";page=1;dirty=true;advancePending=false
+  generation++;lastError="";dirty=true;advancePending=false
+  if powerKind!=""{
+   if !powerStarted{powerKind="";powerStopping=false}else{
+    if powerKind=="monitor"{stopMonitor()}
+    render();return 0
+   }
+  }
+  last=result{};page=1
   render()
   if !busy{startScan(true)}
   return 0
@@ -480,7 +523,17 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
     if !busy{startScan(false)}
     render()
    }
-  case idBack:page=1;render()
+  case idMonitor:
+   if powerKind=="monitor"{stopMonitor()}else{queuePower("monitor")}
+  case idPowerOff,idRestart:
+   if page==2&&powerKind==""&&!dirty&&last.state=="ready"{
+    g:=generation;key:=last.key;kind:="poweroff"
+    prompt:=tr("Выключить кубик через PMIC? При подключённом USB он может снова войти в FEL.","Power off the projector via PMIC? With USB connected it may enter FEL again.")
+    if wp&0xffff==idRestart{kind="restart";prompt=tr("Перезагрузить кубик через watchdog? Это сброс процессора, а не полное отключение питания.","Reboot the projector via watchdog? This resets the processor, not its power supply.")}
+    answer,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(prompt))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
+    if answer==6&&g==generation&&key==last.key{queuePower(kind)}
+   }
+  case idBack:if powerKind==""{page=1;render()}
   }
   return 0
  case wmDrawItem:
