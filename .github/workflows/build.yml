@@ -1,0 +1,37 @@
+name: Windows build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+      GOARCH: amd64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test protocol and compile Windows packages
+        run: go test ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Build portable Windows application
+        run: |
+          New-Item -ItemType Directory -Force dist
+          go build -trimpath -ldflags="-s -w -H=windowsgui" -o dist/Cinemood-FEL-Toolkit.exe ./cmd/toolkit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          (Get-FileHash dist/Cinemood-FEL-Toolkit.exe -Algorithm SHA256).Hash | Set-Content dist/SHA256.txt
+          Copy-Item README.md,README.en.md dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cinemood-FEL-Toolkit-windows-x64
+          path: dist/
+          if-no-files-found: error

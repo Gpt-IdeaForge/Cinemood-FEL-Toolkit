@@ -1,0 +1,120 @@
+# Cinemood FEL Toolkit
+
+[Русский оригинал](README.md) · [Application design](docs/application-design.md)
+
+An independent diagnostic and recovery tool for CINEMOOD IVI projectors with an Allwinner A33 and internal microSD storage.
+
+**Status: v0.1.0 preview.** The first wizard screen is implemented: USB detection, WinUSB verification and FEL version query. Operation on physical hardware still requires testing. SD image backup and restoration, USB Mass Storage and built-in ADB commands are not available yet.
+
+## 1. What is FEL?
+
+FEL is Allwinner's USB service mode, implemented in the processor's built-in BootROM. It enables communication with a PC before Android starts, including without a bootable card. FEL allows reading memory, loading and executing code in RAM, but does not itself expose microSD as a USB disk.
+
+| Field | Value |
+|---|---|
+| USB VID | `1F3A` |
+| USB PID | `EFE8` |
+| Target processor | Allwinner A33 (`0x1667`) |
+| Protocol version | FEL 1 |
+
+The USB ID is shared by other Allwinner processors. Successful A33 verification does not establish the CINEMOOD board model. Future card operations will require separate compatibility checks.
+
+## 2. Preparation
+
+- Windows 10/11 x64; a working USB data cable; a sufficiently charged projector.
+- Connect only one FEL device and close other flashing utilities.
+- Back up important data. Do not erase or format the card to enter FEL.
+
+## 3. How to enter FEL
+
+The following three methods were tested on a CINEMOOD IVI with Allwinner A33 and PC_USER firmware. Other revisions and firmware have not been verified.
+
+### A. Via ADB
+
+If Android boots and authorized ADB is available, use [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools). In PowerShell from the Platform-Tools directory:
+
+```powershell
+.\adb.exe devices -l
+```
+
+Ensure that the intended projector is connected and its status is `device`. If `unauthorized`, authorize access on the device; do not bypass authorization. If multiple devices are connected, select the intended one with `-s` or disconnect the others.
+
+```powershell
+.\adb.exe reboot efex
+```
+
+The `efex` command is firmware-specific. Expect USB ID `1F3A:EFE8` afterward. ADB is an optional way to enter FEL, not a Toolkit dependency.
+
+### B. Physical buttons (without ADB or disassembly)
+
+1. Shut down the projector normally and disconnect USB.
+2. Press and hold the **Right** navigation button.
+3. Connect the USB cable to the PC.
+4. Switch on using Power.
+5. While holding Right, briefly press Power three times (roughly 0.5 seconds apart).
+6. Wait and release Right.
+
+The display and charging LED may remain off in FEL. If Android boots normally, shut down the projector and repeat the sequence.
+
+### C. Without an SD card (last resort)
+
+On the tested projector without an internal microSD, simply connecting USB from the PC enters FEL, without pressing buttons.
+
+This method is suitable for a device that is already open for service. Before removing or inserting the card, fully shut down the projector, disconnect external power and ensure the slot is de-energized. Do not hot-swap the card, short contacts or erase a working card's bootloader. If the card slot cannot be accessed safely, use A or B.
+
+## 4. Install the FEL driver in Windows
+
+If WinUSB already works with FEL, skip this section.
+
+1. Open **Device Manager** (Win+X).
+2. Find the new USB device → Properties → Details → Hardware Ids.
+3. Verify the exact ID: `USB\VID_1F3A&PID_EFE8`. If it differs, do not replace the driver.
+4. Download and run [Zadig](https://zadig.akeo.ie/). Approve the administrator prompt if needed.
+5. Enable **Options → List All Devices**.
+6. Select ONLY the device with USB ID **1F3A:EFE8** (the name may vary).
+7. Choose **WinUSB** as the new driver, click Install Driver / Replace Driver and wait for completion.
+8. Close Zadig; reconnect USB and enter FEL again if needed.
+
+Do not replace ADB, hub, keyboard or card reader drivers. Do not disable driver-signature enforcement. Zadig is needed only to install the driver, not every time the application runs.
+
+## 5. First launch
+
+- Download the Windows x64 build ZIP from [Actions](https://github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/actions), from a successful Windows build run (downloading artifacts may require signing in to GitHub).
+- Extract and run `Cinemood-FEL-Toolkit.exe`. Go, .NET, Python, libusb, sunxi-fel and ADB are not required for FEL. The EXE is currently unsigned.
+- The first screen automatically checks USB; the RU/EN switch changes language without restarting.
+- Possible states: no FEL device, ADB interface detected (model/authorization not verified), WinUSB required, access error, multiple FEL devices, unsupported processor or verified A33 FEL.
+- If FEL responds, the application displays USB ID, driver, SoC, protocol version and scratchpad. Next is enabled only after successful A33 verification.
+- The second screen currently confirms the connection. There are no real SD-card operations. The version query does not read or write memory or the SD card.
+
+If verification fails, close other FEL tools and check the driver, cable and USB port. Reconnect the device and click Check again. After a transaction error, the application does not automatically repeat the FEL command until reconnection or manual verification.
+
+## 6. Build from source
+
+Go 1.24 or newer is required only by developers. The application uses the Go standard library, system Win32/WinUSB APIs and its own FEL version-query implementation.
+
+```powershell
+go test ./...
+go vet ./...
+$env:CGO_ENABLED = "0"
+go build -trimpath -ldflags="-s -w -H=windowsgui" -o Cinemood-FEL-Toolkit.exe ./cmd/toolkit
+```
+
+These commands target Windows x64. Protocol tests use simulated USB, so they do not replace testing on a physical projector.
+
+## 7. What's next
+
+- Built-in ADB support and safe power-off, reboot and FEL-entry commands.
+- SD image reading and backup, guarded restoration, USB Mass Storage.
+- Card and battery diagnostics.
+
+FEL is the initial control channel. Fast SD access will require verified RAM code or another verified transport. Image writing will only be enabled after testing and implementation of safeguards.
+
+## References
+
+- [FEL USB protocol](https://github.com/hno/Allwinner-Info/blob/master/FEL-usb/USB-protocol.txt)
+- [sunxi-tools](https://github.com/linux-sunxi/sunxi-tools)
+- [Microsoft WinUSB](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/winusb-installation)
+- [Zadig](https://zadig.akeo.ie/)
+- [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)
+
+This is a community project, not an official product of CINEMOOD, Allwinner or OpenAI. Factory images, personal backups and device identifiers are not distributed.

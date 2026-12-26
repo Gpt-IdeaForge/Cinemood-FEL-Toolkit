@@ -1,129 +1,120 @@
 # Cinemood FEL Toolkit
 
-[Русский](README.ru.md) · [Application design / Концепция приложения](docs/application-design.md)
+[English translation](README.en.md) · [Концепция приложения](docs/application-design.md)
 
-An independent, early-stage Windows recovery and diagnostics project for CINEMOOD IVI projectors with an Allwinner A33 SoC and internal microSD storage.
+Независимый инструмент для диагностики и восстановления CINEMOOD IVI на Allwinner A33 с внутренней microSD-картой.
 
-**Status:** documentation and hardware research. The graphical application, complete SD imaging/restoration and USB Mass Storage support are not available yet. The three FEL entry methods below have been tested on a CINEMOOD IVI with an Allwinner A33 and the PC_USER firmware; other board revisions and factory firmware have not been verified.
+**Статус: v0.1.0 preview.** Реализован первый экран мастера: обнаружение USB, проверка WinUSB и запрос версии FEL. Реальная работа с аппаратным устройством ещё требует проверки. Сохранение и восстановление SD-образов, USB Mass Storage и встроенные команды ADB пока недоступны.
 
-## What is FEL?
+## 1. Что такое FEL?
 
-FEL is Allwinner's low-level USB service mode, implemented in the processor's built-in boot ROM. It can communicate with a computer before Android starts, including when a bootable storage device is missing. In FEL, a host can inspect memory, transfer code into RAM and execute it. FEL itself does not expose the internal microSD card as a Windows disk.
+FEL — сервисный USB-режим Allwinner, реализованный во встроенной BootROM процессора. Он позволяет связаться с ПК до запуска Android, в том числе без загрузочной карты. FEL позволяет читать память, загружать и выполнять код в RAM, но сам по себе не предоставляет microSD как USB-диск.
 
-The target device identifies over USB as:
-
-| Field | Value |
+| Параметр | Значение |
 |---|---|
-| Vendor ID (VID) | `1F3A` |
-| Product ID (PID) | `EFE8` |
-| Tested processor | Allwinner A33 (`soc=00001667`) |
+| USB VID | `1F3A` |
+| USB PID | `EFE8` |
+| Целевой процессор | Allwinner A33 (`0x1667`) |
+| Версия протокола | FEL 1 |
 
-The USB ID is shared by other Allwinner processors; it is not sufficient to identify a CINEMOOD board. Verify the processor and use only device-specific, tested operations.
+USB ID используется и другими процессорами Allwinner. Успешная проверка A33 не подтверждает модель платы CINEMOOD. Перед будущими операциями с картой потребуется отдельная проверка совместимости.
 
-## 1. Prepare the device and PC
+## 2. Подготовка
 
-- Use a charged projector, a known-good USB **data** cable and a direct USB port on the PC.
-- Windows 10/11 x64 is the initial application target; driver instructions below are for Windows.
-- Do not erase the card or change its partitions to enter FEL. Keep a backup of important data.
-- Connect only the target device when testing. Stop any other flashing or diagnostic software.
+- Windows 10/11 x64; исправный USB-кабель с передачей данных; достаточно заряженный кубик.
+- Подключайте только одно устройство FEL и закройте другие утилиты прошивки.
+- Сохраните резервную копию важных данных. Не стирайте и не форматируйте карту для входа в FEL.
 
-## 2. Enter FEL
+## 3. Как войти в FEL
 
-### Method A — Android Debug Bridge (ADB)
+Три следующих способа проверены на CINEMOOD IVI с Allwinner A33 и прошивкой PC_USER. Другие ревизии и прошивки не проверены.
 
-Use this if the running Android system provides ADB access. For manual diagnostics, obtain the Android SDK Platform-Tools from [Google](https://developer.android.com/tools/releases/platform-tools). In PowerShell, from the extracted Platform-Tools directory:
+### A. Через ADB
+
+Если Android загружается и доступен авторизованный ADB, можно воспользоваться [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools). В PowerShell из папки Platform-Tools:
 
 ```powershell
 .\adb.exe devices -l
 ```
 
-Check that the intended CINEMOOD is listed as `device`. If it is `unauthorized`, authorize the computer on the device if possible. Do not bypass authorization. If more than one device appears, select the correct serial with `-s` or disconnect the others.
+Убедитесь, что подключён именно кубик и его статус — `device`. При `unauthorized` подтвердите доступ на устройстве; не обходите авторизацию. При нескольких устройствах выберите нужное через `-s` или отключите остальные.
 
 ```powershell
 .\adb.exe reboot efex
 ```
 
-The device should disconnect from ADB and reappear as USB `1F3A:EFE8`. The `efex` reboot target is firmware-specific; it was verified on the PC_USER firmware. ADB is optional and is not required for FEL operations.
+Команда `efex` зависит от прошивки. После неё ожидается USB ID `1F3A:EFE8`. ADB — необязательный способ входа в FEL, а не зависимость Toolkit.
 
-### Method B — physical buttons (without ADB or disassembly)
+### B. Кнопками (без ADB и разборки)
 
-Tested on the CINEMOOD IVI described above, with a working bootable microSD:
+1. Штатно выключите кубик и отсоедините USB.
+2. Зажмите кнопку навигации **«Вправо»** и удерживайте.
+3. Подключите USB-кабель к ПК.
+4. Включите кубик кнопкой питания.
+5. Продолжая удерживать «Вправо», трижды коротко нажмите Power (интервал около 0,5 с).
+6. Подождите и отпустите «Вправо».
 
-1. Shut down the projector normally and disconnect USB.
-2. Hold the **Right** navigation button; keep holding it.
-3. Connect the USB data cable to the PC.
-4. Switch on with Power.
-5. While holding Right, press Power three short times (roughly half a second apart).
-6. Wait briefly and release Right.
+В FEL экран и индикатор зарядки могут не светиться. Если Android загрузился штатно, выключите кубик и повторите последовательность.
 
-Check the USB device in Windows. The display and charging LED need not light up while in FEL. If it boots normally, shut it down and retry the sequence. Do not repeatedly hold Power for a forced shutdown.
+### C. Без SD-карты (крайний вариант)
 
-### Method C — no bootable microSD (last resort)
+На проверенном кубике без внутренней microSD достаточно подключить USB от ПК, без нажатия кнопок.
 
-On the tested CINEMOOD IVI, with the internal card removed, simply connecting the USB cable to the PC caused immediate FEL enumeration, without pressing any buttons.
+Этот способ подходит для уже разобранного устройства. Перед извлечением/установкой карты полностью выключите кубик, отключите внешнее питание и убедитесь, что слот обесточен. Не извлекайте карту на горячую, не замыкайте контакты и не стирайте загрузчик исправной карты. Если нет безопасного доступа к слоту, используйте A или B.
 
-This method requires access to the internal card and is intended for a device that is already open or needs hardware service. Fully shut the projector down, disconnect USB/external power and ensure the card slot is de-energized before removing or inserting a card. Do not hot-swap it, short pins or erase a working card to force FEL. If you have no safe access to the internal card, use method A or B.
+## 4. Установка драйвера FEL в Windows
 
-## 3. Install the FEL USB driver (Windows)
+Если WinUSB уже работает с FEL, пропустите этот раздел.
 
-If Windows shows an unknown USB device, first identify it:
+1. Откройте **Диспетчер устройств** (Win+X).
+2. Найдите новое USB-устройство → Свойства → Сведения → ИД оборудования.
+3. Проверьте точный ID: `USB\VID_1F3A&PID_EFE8`. Если отличается — не заменяйте драйвер.
+4. Скачайте и запустите [Zadig](https://zadig.akeo.ie/). При необходимости подтвердите запрос администратора.
+5. Включите **Options → List All Devices**.
+6. Выберите ТОЛЬКО устройство с USB ID **1F3A:EFE8** (название может отличаться).
+7. Выберите новый драйвер **WinUSB**, нажмите Install Driver / Replace Driver и дождитесь завершения.
+8. Закройте Zadig; при необходимости переподключите USB и снова войдите в FEL.
 
-1. Open **Device Manager** (Win+X → Device Manager).
-2. Find the new device under Other devices or USB devices.
-3. Open its Properties → Details → Hardware Ids. Look for `USB\VID_1F3A&PID_EFE8`. A longer instance path is normal.
-4. If the ID is different, stop. Do not replace the driver of an unrelated device.
+Не заменяйте драйверы ADB, хабов, клавиатуры или картридера. Не отключайте проверку подписей драйверов. Zadig нужен только для установки драйвера, а не при каждом запуске программы.
 
-A PowerShell check (no changes to drivers):
+## 5. Первый запуск
 
-```powershell
-Get-PnpDevice -PresentOnly |
-    Where-Object InstanceId -match '^USB\\VID_1F3A&PID_EFE8' |
-    Format-Table Status, FriendlyName, InstanceId -AutoSize
-```
+- Скачайте ZIP со сборкой Windows x64 в разделе [Actions](https://github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/actions) из успешного запуска Windows build (для загрузки артефактов может потребоваться вход на GitHub).
+- Распакуйте и запустите `Cinemood-FEL-Toolkit.exe`. Установка Go, .NET, Python, libusb, sunxi-fel или ADB для FEL не нужна. EXE пока не имеет цифровой подписи.
+- Первый экран автоматически проверяет USB; переключатель RU/EN меняет язык без перезапуска.
+- Возможные состояния: нет FEL-устройства, найден интерфейс ADB (модель/авторизация не проверены), нужен WinUSB, ошибка доступа, несколько FEL-устройств, неподдерживаемый процессор или подтверждённый FEL A33.
+- Если FEL отвечает, программа покажет USB ID, драйвер, SoC, версию протокола и scratchpad. Кнопка «Далее» станет доступна только после успешной проверки A33.
+- Второй экран пока показывает подтверждение подключения. Реальных операций с SD-картой нет. Запрос версии не читает и не записывает память или SD-карту.
 
-If FEL is already accessible with a working WinUSB driver, skip installation. Otherwise use [Zadig](https://zadig.akeo.ie/), a USB driver setup utility:
+Если проверка не удалась, закройте другие FEL-утилиты, проверьте драйвер, кабель и USB-порт. Переподключите устройство и нажмите «Проверить снова». После ошибки обмена программа не повторяет FEL-команду автоматически до переподключения или ручной проверки.
 
-1. Download Zadig from its official site and start it. Allow the Windows administrator prompt for driver installation if required.
-2. Select **Options → List All Devices**.
-3. Select only the FEL device. Its USB ID must be `1F3A EFE8`. The displayed name can vary.
-4. Choose **WinUSB** as the new driver (not libusb-win32).
-5. Click **Install Driver** or **Replace Driver** and wait for confirmation.
-6. Close Zadig. If needed, disconnect/reconnect the cable and re-enter FEL.
+## 6. Сборка из исходников
 
-**Do not install the FEL driver for ADB, a USB hub, your keyboard, a card reader or a different device.** Do not disable driver-signature enforcement or other security settings. ADB uses its own appropriate USB driver. Driver installation is a separate one-time Windows setup even for a portable application.
-
-## 4. Verify FEL before continuing
-
-The future GUI will verify USB access and the chip ID on its connection screen. Until it is available, a compatible Windows build of [sunxi-fel](https://github.com/linux-sunxi/sunxi-tools) can be used as an optional diagnostic tool. Obtain it from a trusted source or build the upstream source; this repository does not yet include it.
-
-From its directory:
+Go 1.24 или новее нужен только разработчику. Используются стандартная библиотека Go, системные Win32/WinUSB API и собственная реализация запроса версии FEL.
 
 ```powershell
-.\sunxi-fel.exe -l
-.\sunxi-fel.exe ver
+go test ./...
+go vet ./...
+$env:CGO_ENABLED = "0"
+go build -trimpath -ldflags="-s -w -H=windowsgui" -o Cinemood-FEL-Toolkit.exe ./cmd/toolkit
 ```
 
-Expected example (serial omitted):
+Команды предназначены для Windows x64. Тесты протокола используют имитацию USB, поэтому не заменяют проверку на физическом кубике.
 
-```text
-USB device 001:006   Allwinner A33 ...
-AWUSBFEX soc=00001667(A33) ...
-```
+## 7. Что дальше
 
-If the hardware ID exists but the tool cannot open it, check WinUSB, the data cable and whether another FEL application has exclusive access. If Windows reports a USB descriptor failure without the expected VID/PID, try a different data cable or direct USB port first. If ADB is still connected, the device has not entered FEL yet.
+- Встроенная поддержка ADB и безопасные команды выключения, перезагрузки и входа в FEL.
+- Чтение и сохранение образа SD, защищённое восстановление, USB Mass Storage.
+- Диагностика карты и батареи.
 
-## Planned workflow
+FEL — начальный канал управления. Для быстрого доступа к SD потребуется проверенный код в RAM или другой проверенный транспорт. Запись образов будет включена только после испытаний и реализации защитных проверок.
 
-1. **Connection:** detect ADB, FEL (including a missing driver), disconnection and unsupported devices. Offer contextual instructions and relevant actions. Continue only after a supported FEL session is verified.
-2. **Operations:** keep the device status visible, save/restore a raw SD image, optionally expose the card as USB Mass Storage and run battery diagnostics.
+## Ссылки
 
-FEL will be the bootstrap/control channel; efficient imaging may temporarily use a verified RAM-loaded helper and USB Mass Storage instead of the BootROM protocol. No on-device software or Android installation will be required for recovery. The implementation and write safeguards must be tested before restoration is enabled.
-
-### References
-
-- [sunxi-tools / sunxi-fel manual](https://github.com/linux-sunxi/sunxi-tools/blob/master/sunxi-fel.1)
-- [Zadig — official website](https://zadig.akeo.ie/)
-- [Microsoft WinUSB documentation](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/winusb-installation)
+- [FEL USB protocol](https://github.com/hno/Allwinner-Info/blob/master/FEL-usb/USB-protocol.txt)
+- [sunxi-tools](https://github.com/linux-sunxi/sunxi-tools)
+- [Microsoft WinUSB](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/winusb-installation)
+- [Zadig](https://zadig.akeo.ie/)
 - [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)
 
-This is a community project, not affiliated with or endorsed by CINEMOOD, Allwinner or OpenAI. Original firmware images, personal backups and device identifiers are not distributed here.
+Проект сообщества, не являющийся официальным продуктом CINEMOOD, Allwinner или OpenAI. Заводские образы, личные резервные копии и идентификаторы устройств не распространяются.

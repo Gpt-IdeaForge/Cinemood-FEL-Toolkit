@@ -1,6 +1,6 @@
 # Application design / Концепция приложения
 
-Status: product requirements, not implemented. / Статус: требования к продукту, реализация ещё не начата.
+Status: connection-screen preview implemented; physical testing pending. / Статус: реализован предварительный экран подключения; проверка на реальном устройстве впереди.
 
 ## Product goals / Цели
 
@@ -15,7 +15,7 @@ Status: product requirements, not implemented. / Статус: требован�
 
 Use of an OpenAI/ChatGPT logo, rather than a text acknowledgement, is subject to the applicable [brand guidelines](https://openai.com/brand/) and permissions. / Использование логотипа вместо текстового упоминания — только с учётом правил бренда и необходимых разрешений.
 
-Language and toolkit: **not selected**. The design is independent of the GUI stack. / Язык программирования и GUI-фреймворк **ещё не выбраны**.
+Language and toolkit: **Go + native Win32 / WinUSB**. The initial version implements FEL VERSION directly; no separate utilities or runtime are needed. / Язык и стек: **Go + Win32 / WinUSB**. Первая версия реализует FEL VERSION напрямую, без отдельных утилит или среды выполнения.
 
 ## Screen 1 — Connection / Экран 1 — Подключение
 
@@ -33,7 +33,11 @@ Continuously detect device changes, without automatically rebooting or installin
 
 **Next / Далее** is disabled unless the selected FEL session responds to a supported chip identification request. No card needs to be present to reach this state; storage operations must separately verify card readiness.
 
+**Preview scope:** USB-level ADB candidate detection only; authorization, identification and ADB commands are planned. Multiple FEL devices must be disconnected until a selector is added. A33 detection does not verify the CINEMOOD board. / **Ограничения preview:** определяется только USB-интерфейс ADB; авторизация, идентификация и команды ADB запланированы. При нескольких FEL-устройствах пока нужно отключить лишние. Проверка A33 не подтверждает модель платы CINEMOOD.
+
 ## Screen 2 — Operations / Экран 2 — Операции
+
+The preview contains only a connection confirmation on this screen; the actions below are planned. / В preview на этом экране есть только подтверждение подключения; перечисленные ниже действия запланированы.
 
 Keep the connection status, selected device, processor, and storage readiness visible. Show the real current mode (FEL or a verified temporary helper/USB Mass Storage); do not retain a stale FEL indicator after a mode change.
 
@@ -64,9 +68,11 @@ Keep progress status and diagnostics visible during work; prevent simultaneous c
 
 - [x] Three FEL entry methods tested on the target CINEMOOD IVI / Три метода входа проверены.
 - [x] Windows preparation guide / Инструкция для Windows.
-- [ ] Select language/toolkit, implement native connection wizard and automated tests / Выбрать стек, реализовать мастер подключения и тесты.
+- [x] Select language/toolkit, implement native connection screen and protocol tests / Выбрать стек, реализовать экран подключения и тесты протокола.
+- [ ] Build and verify the preview on physical Windows/CINEMOOD hardware / Собрать и проверить preview на реальной системе Windows и CINEMOOD.
 - [ ] Verify read-only single-sector access with a good SD card / Проверить посекторное чтение исправной карты.
 - [ ] Verify RAM-only boot and read-only USB storage on target hardware / Проверить загрузку из RAM и подключение диска только для чтения.
 - [ ] Full backup, verification and error handling / Полное резервное копирование, верификация и обработка ошибок.
 - [ ] Guarded restore using a disposable test card / Восстановление с защитными проверками на тестовой карте.
 - [ ] Portable Windows release with bilingual GUI / Портативный релиз Windows с двуязычным интерфейсом.
+

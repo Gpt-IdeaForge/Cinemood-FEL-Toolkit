@@ -1,0 +1,181 @@
+// Windows USB enumeration and native WinUSB transport. No libusb or external binaries.
+package winusb
+
+import (
+ "fmt"
+ "io"
+ "strings"
+ "syscall"
+ "unsafe"
+)
+
+type guid struct { D1 uint32; D2,D3 uint16; D4 [8]byte }
+type devInfo struct { Size uint32; Class guid; Inst uint32; Reserved uintptr }
+var (
+ setup=syscall.NewLazyDLL("setupapi.dll")
+ cfg=syscall.NewLazyDLL("cfgmgr32.dll")
+ usb=syscall.NewLazyDLL("winusb.dll")
+ adv=syscall.NewLazyDLL("advapi32.dll")
+ ole=syscall.NewLazyDLL("ole32.dll")
+ getDevs=setup.NewProc("SetupDiGetClassDevsW")
+ enumDev=setup.NewProc("SetupDiEnumDeviceInfo")
+ getProp=setup.NewProc("SetupDiGetDeviceRegistryPropertyW")
+ getID=setup.NewProc("SetupDiGetDeviceInstanceIdW")
+ destroy=setup.NewProc("SetupDiDestroyDeviceInfoList")
+ openKey=setup.NewProc("SetupDiOpenDevRegKey")
+ queryReg=adv.NewProc("RegQueryValueExW")
+ closeKey=adv.NewProc("RegCloseKey")
+ parseGUID=ole.NewProc("CLSIDFromString")
+ listSize=cfg.NewProc("CM_Get_Device_Interface_List_SizeW")
+ listPaths=cfg.NewProc("CM_Get_Device_Interface_ListW")
+ initialize=usb.NewProc("WinUsb_Initialize")
+ free=usb.NewProc("WinUsb_Free")
+ queryInterface=usb.NewProc("WinUsb_QueryInterfaceSettings")
+ queryPipe=usb.NewProc("WinUsb_QueryPipe")
+ setPolicy=usb.NewProc("WinUsb_SetPipePolicy")
+ readPipe=usb.NewProc("WinUsb_ReadPipe")
+ writePipe=usb.NewProc("WinUsb_WritePipe")
+)
+func w(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
+func strings16(b []uint16)[]string{
+ var out []string
+ for len(b)>0&&b[0]!=0{
+  i:=0;for i<len(b)&&b[i]!=0{i++}
+  out=append(out,syscall.UTF16ToString(b[:i]))
+  if i==len(b){break};b=b[i+1:]
+ }
+ return out
+}
+func prop(h uintptr,d *devInfo,kind uintptr)[]string{
+ b:=make([]uint16,16384);var typ,need uint32
+ r,_,_:=getProp.Call(h,uintptr(unsafe.Pointer(d)),kind,uintptr(unsafe.Pointer(&typ)),uintptr(unsafe.Pointer(&b[0])),uintptr(len(b)*2),uintptr(unsafe.Pointer(&need)))
+ if r==0||need>uint32(len(b)*2){return nil}
+ return strings16(b[:need/2])
+}
+func first(b []string)string{if len(b)>0{return b[0]};return ""}
+func idsMatch(ids []string,prefix string)bool{
+ for _,s:=range ids{
+  s=strings.ToUpper(s)
+  if s==prefix||strings.HasPrefix(s,prefix+"&"){return true}
+ }
+ return false
+}
+type Device struct{ Instance, Service, Name string; GUIDs []string }
+type Inventory struct { FEL []Device; ADB int }
+func registryGUIDs(h uintptr,d *devInfo)[]string{
+ var out []string
+ for _,which:=range []uintptr{1,2}{
+  key,_,_:=openKey.Call(h,uintptr(unsafe.Pointer(d)),1,0,which,1)
+  if key==^uintuintptr(unsafe.Pointer(0)){continue}
+  for _,name:=range []string{"DeviceInterfaceGUIDs","DeviceInterfaceGUID"}{
+   b:=make([]uint16,2048);size:=uint32(len(b)*2);var kind uint32
+   r,_,_:=queryReg.Call(key,uintptr(unsafe.Pointer(w(name))),0,uintptr(unsafe.Pointer(&kind)),uintptr(unsafe.Pointer(&b[0])),uintptr(unsafe.Pointer(&size)))
+   if r==0&&(kind==1||kind==7)&&size<=uint32(len(b)*2){out=append(out,strings16(b[:size/2])...)}
+  }
+  closeKey.Call(key)
+ }
+ return out
+}
+// Scan includes devices without a functional driver, so the GUI can explain setup.
+func Scan()(Inventory,error){
+ var result Inventory
+ h,_,e:=getDevs.Call(0,uintptr(unsafe.Pointer(w("USB"))),0,0x06)
+ if h==^uintuintptr(unsafe.Pointer(0)){return result,fmt.Errorf("SetupDiGetClassDevs: %w",e)}
+ defer destroy.Call(h)
+ for i:=uintuintptr(unsafe.Pointer(0));;i++ {
+  d:=devInfo{};d.Size=uint32(unsafe.Sizeof(d))
+  r,_,e:=enumDev.Call(h,i,uintptr(unsafe.Pointer(&d)))
+  if r==0{
+   if e==syscall.Errno(259){break}
+   return result,fmt.Errorf("SetupDiEnumDeviceInfo: %w",e)
+  }
+  hardware:=prop(h,&d,1)
+  if !idsMatch(hardware,"USB\\VID_1F3A&PID_EFE8"){
+   if idsMatch(prop(h,&d,2),"USB\\CLASS_FF&SUBCLASS_42&PROT_01"){result.ADB++}
+   continue
+  }
+  id:=make([]uint16,1024)
+  r,_,e=getID.Call(h,uintptr(unsafe.Pointer(&d)),uintptr(unsafe.Pointer(&id[0])),uintptr(len(id)),0)
+  if r==0{return result,fmt.Errorf("SetupDiGetDeviceInstanceId: %w",e)}
+  name:=first(prop(h,&d,12));if name==""{name=first(prop(h,&d,0))}
+  result.FEL=append(result.FEL,Device{syscall.UTF16ToString(id),first(prop(h,&d,4)),name,registryGUIDs(h,&d)})
+ }
+ return result,nil
+}
+func paths(d Device)([]string,error){
+ var result []string
+ seen:=map[string]bool{}
+ for _,s:=range append(append([]string{},d.GUIDs...),"{A5DCBF10-6530-11D2-901F-00C04FB951ED}"){
+  var g guid
+  r,_,_:=parseGUID.Call(uintptr(unsafe.Pointer(w(s))),uintptr(unsafe.Pointer(&g)));if r!=0{continue}
+  for attempt:=0;attempt<2;attempt++ {
+   var n uint32
+   r,_,_:=listSize.Call(uintptr(unsafe.Pointer(&n)),uintptr(unsafe.Pointer(&g)),uintptr(unsafe.Pointer(w(d.Instance))),0)
+   if r!=0||n<2||n>65536{break}
+   b:=make([]uint16,n)
+   r,_,_ = listPaths.Call(uintptr(unsafe.Pointer(&g)),uintptr(unsafe.Pointer(w(d.Instance))),uintptr(unsafe.Pointer(&b[0])),uintuintptr(unsafe.Pointer(n)),0)
+   if r==0{
+    for _,p:=range strings16(b){if !seen[p]{result=append(result,p);seen[p]=true}}
+    break
+   }
+   if r!=0x1a{break}
+  }
+ }
+ if len(result)==0{return nil,fmt.Errorf("no WinUSB device interface registered")}
+ return result,nil
+}
+type interfaceDescriptor struct{ Length,Type,Number,Alternate,Endpoints,Class,Subclass,Protocol,Index byte }
+type pipeInfo struct{ Kind uint32; ID uint8; _ uint8; MaxPacket uint16; Interval uint8; _ [3]byte }
+type Transport struct{ file syscall.Handle; h uintptr; in,out byte }
+func Open(d Device)(*Transport,error){
+ if !strings.EqualFold(d.Service,"WinUSB"){return nil,fmt.Errorf("WinUSB driver not active")}
+ ps,e:=paths(d);if e!=nil{return nil,e}
+ var last error
+ for _,p:=range ps{
+  t,e:=openPath(p);if e==nil{return t,nil};last=e
+ }
+ return nil,last
+}
+func openPath(path string)(*Transport,error){
+ f,e:=syscall.CreateFile(w(path),0xc0000000,3,nil,3,0x40000000,0)
+ if e!=nil{return nil,fmt.Errorf("CreateFile: %w",e)}
+ t:=&Transport{file:f}
+ r,_,e:=initialize.Call(uintuintptr(unsafe.Pointer(f)),uintptr(unsafe.Pointer(&t.h)))
+ if r==0{t.Close();return nil,fmt.Errorf("WinUsb_Initialize: %w",e)}
+ var d interfaceDescriptor
+ r,_,e=queryInterface.Call(t.h,0,uintptr(unsafe.Pointer(&d)))
+ if r==0{t.Close();return nil,fmt.Errorf("WinUsb_QueryInterfaceSettings: %w",e)}
+ for i:=byte(0);i<d.Endpoints;i++{
+  var p pipeInfo
+  r,_,e=queryPipe.Call(t.h,0,uintuintptr(unsafe.Pointer(i)),uintptr(unsafe.Pointer(&p)))
+  if r==0{t.Close();return nil,fmt.Errorf("WinUsb_QueryPipe: %w",e)}
+  if p.Kind==2{
+   if p.ID&0x80!=0{
+    if t.in!=0{t.Close();return nil,fmt.Errorf("multiple bulk IN endpoints")};t.in=p.ID
+   }else{
+    if t.out!=0{t.Close();return nil,fmt.Errorf("multiple bulk OUT endpoints")};t.out=p.ID
+   }
+  }
+ }
+ if t.in==0||t.out==0{t.Close();return nil,fmt.Errorf("missing bulk endpoints")}
+ timeout:=uint32(1500)
+ for _,p:=range []byte{t.in,t.out}{
+  r,_,e=setPolicy.Call(t.h,uintuintptr(unsafe.Pointer(p)),3,4,uintptr(unsafe.Pointer(&timeout)))
+  if r==0{t.Close();return nil,fmt.Errorf("WinUsb_SetPipePolicy: %w",e)}
+ }
+ return t,nil
+}
+func (t *Transport) Close(){
+ if t.h!=0{free.Call(t.h);t.h=0}
+ if t.file!=0&&t.file!=syscall.InvalidHandle{syscall.CloseHandle(t.file);t.file=0}
+}
+func (t *Transport) transfer(proc *syscall.LazyProc,pipe byte,b []byte)(int,error){
+ if len(b)==0{return 0,nil}
+ var n uint32
+ r,_,e:=proc.Call(t.h,uintuintptr(unsafe.Pointer(pipe)),uintptr(unsafe.Pointer(&b[0])),uintptr(len(b)),uintptr(unsafe.Pointer(&n)),0)
+ if r==0{return int(n),fmt.Errorf("%s: %w",proc.Name,e)}
+ if n==0||n>uint32(len(b)){return 0,io.ErrUnexpectedEOF}
+ return int(n),nil
+}
+func (t *Transport) Read(b []byte)(int,error){return t.transfer(readPipe,t.in,b)}
+func (t *Transport) Write(b []byte)(int,error){return t.transfer(writePipe,t.out,b)}
