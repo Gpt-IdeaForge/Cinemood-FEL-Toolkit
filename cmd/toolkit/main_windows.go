@@ -19,7 +19,7 @@ const guide="https://github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit"
 var appVersion=buildinfo.Version
 var windowTitle="Cinemood FEL Toolkit v"+appVersion
 const (
- wmDestroy=2;wmClose=0x10;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
+ wmDestroy=2;wmClose=0x10;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorEdit=0x133;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
  idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114
 )
 var(
@@ -56,6 +56,7 @@ var(
  createBrush=gdi.NewProc("CreateSolidBrush")
  deleteObject=gdi.NewProc("DeleteObject")
  setBkMode=gdi.NewProc("SetBkMode")
+ setBkColor=gdi.NewProc("SetBkColor")
  setTextColor=gdi.NewProc("SetTextColor")
  shellExec=shell.NewProc("ShellExecuteW")
  setDpi=user.NewProc("SetProcessDPIAware")
@@ -595,9 +596,18 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   if wp==controls["lang"]||wp==controls["recommendationLink"]||wp==controls["back"]||wp==controls["ifbrand"]||wp==controls["chatbrand"]{
    setCursor.Call(handCursor);return 1
   }
- case wmCtlColorStatic:
+ case wmCtlColorStatic,wmCtlColorEdit:
   if lp==controls["rule1"]||lp==controls["rule2"]{return ruleBrush}
-  setBkMode.Call(wp,1)
+  // Read-only EDIT controls receive WM_CTLCOLORSTATIC as well as static
+  // labels. Transparent text is fine for labels but leaves old glyphs
+  // behind in an EDIT when Windows scrolls/redraws only part of its client.
+  // Keep the white background opaque for every scrollable text field.
+  if lp!=0&&(lp==controls["powerlog"]||lp==controls["sdlog"]||lp==controls["detailScroll"]||lp==controls["bodyScroll"]){
+   setBkColor.Call(wp,rgb(255,255,255))
+   setBkMode.Call(wp,2) // OPAQUE
+  }else{
+   setBkMode.Call(wp,1) // TRANSPARENT for ordinary labels
+  }
   color:=rgb(30,46,61)
   if lp==controls["status"]{
    if last.state=="ready"&&!dirty{color=rgb(0,119,89)}else if last.state=="error"||last.state=="openerror"||last.state=="driver"||last.state=="unsupported"||last.state=="unknown"||last.state=="adb_driver"||last.state=="adb_auth"||last.state=="adb_offline"||last.state=="adb_multiple"{color=rgb(161,82,0)}else{color=rgb(37,95,148)}

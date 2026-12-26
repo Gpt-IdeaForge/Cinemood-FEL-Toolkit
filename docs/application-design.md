@@ -71,7 +71,7 @@ Keep progress status and diagnostics visible during work; prevent simultaneous c
 - [x] Select language/toolkit, implement native connection screen and protocol tests / Выбрать стек, реализовать экран подключения и тесты протокола.
 - [x] Connection and power operations tested by the user on physical Windows/CINEMOOD hardware (v0.1.5) / Подключение и управление питанием проверены пользователем на реальной системе Windows и CINEMOOD (v0.1.5).
 - [x] Implement native SDHC/SDXC three-sector diagnostic and software-model tests / Реализовать диагностику трёх секторов SDHC/SDXC и тесты на программной модели.
-- [ ] Verify read-only single-sector access with a good SD card / Проверить посекторное чтение исправной карты.
+- [x] Verify read-only access to all three test sectors with a good SD card on physical CINEMOOD IVI (v0.2.0) / Посекторное чтение всех трёх тестовых секторов исправной карты проверено на реальном CINEMOOD IVI (v0.2.0).
 - [ ] Verify RAM-only boot and read-only USB storage on target hardware / Проверить загрузку из RAM и подключение диска только для чтения.
 - [ ] Full backup, verification and error handling / Полное резервное копирование, верификация и обработка ошибок.
 - [ ] Guarded restore using a disposable test card / Восстановление с защитными проверками на тестовой карте.
