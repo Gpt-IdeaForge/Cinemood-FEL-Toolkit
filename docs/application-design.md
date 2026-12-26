@@ -15,7 +15,7 @@ Status: connection-screen preview implemented; physical testing pending. / Ст�
 
 Use of an OpenAI/ChatGPT logo, rather than a text acknowledgement, is subject to the applicable [brand guidelines](https://openai.com/brand/) and permissions. / Использование логотипа вместо текстового упоминания — только с учётом правил бренда и необходимых разрешений.
 
-Language and toolkit: **Go + native Win32 / WinUSB**. The initial version implements FEL VERSION directly; no separate utilities or runtime are needed. / Язык и стек: **Go + Win32 / WinUSB**. Первая версия реализует FEL VERSION напрямую, без отдельных утилит или среды выполнения.
+Language and toolkit: **Go + native Win32 / WinUSB**. The first screen presents the status at the top and contextual guidance below, with clickable links, an En / Ru toggle and Next as the only main action. / Первый экран показывает статус сверху, рекомендации ниже, кликабельные ссылки, переключатель En / Ru и единственную основную кнопку «Далее». The initial version implements FEL VERSION directly; no separate utilities or runtime are needed. / Язык и стек: **Go + Win32 / WinUSB**. Первая версия реализует FEL VERSION напрямую, без отдельных утилит или среды выполнения.
 
 ## Screen 1 — Connection / Экран 1 — Подключение
 
@@ -26,7 +26,7 @@ Continuously detect device changes, without automatically rebooting or installin
 | Not connected / Не подключено | Connect USB, check cable, show physical FEL entry steps. / Подключить USB, проверить кабель, показать вход в FEL кнопками. |
 | ADB unauthorized/offline / ADB без авторизации или offline | Explain authorization/connectivity; never bypass authorization. / Показать рекомендации по авторизации и подключению, не обходить проверку. |
 | Authorized CINEMOOD ADB / Авторизованный ADB | Power off (if supported), reboot, reboot to FEL (`efex`, verified on PC_USER). / Выключить (если поддерживается), перезагрузить, перейти в FEL. |
-| FEL USB ID detected, driver missing or access blocked / FEL обнаружен, драйвер отсутствует или нет доступа | Show driver status, Windows hardware ID, open driver guide and recheck. / Показать статус драйвера и USB ID, открыть инструкцию, повторить проверку. |
+| FEL USB ID detected, driver missing or access blocked / FEL обнаружен, драйвер отсутствует или нет доступа | Show driver status, Windows hardware ID, open driver guide; recheck automatically. / Показать статус драйвера и USB ID, открыть инструкцию; автоматически повторять проверку. |
 | FEL responsive, unsupported chip / FEL отвечает, но процессор не поддерживается | Display chip and explain incompatibility. Do not dispatch board-specific commands. / Показать процессор, объяснить несовместимость, не отправлять команды к плате. |
 | Verified A33 FEL session / FEL A33 проверен | Show processor, USB identity and status; enable **Next / Далее**. Explicitly confirm CINEMOOD board support before using a board-specific payload. / Показать процессор, USB ID и статус; открыть «Далее». Перед загрузкой кода для конкретной платы убедиться в её совместимости. |
 | Multiple devices / Несколько устройств | Require explicit target selection. Do not act on an ambiguous target. / Потребовать выбор устройства. Не выполнять операции при неоднозначной цели. |

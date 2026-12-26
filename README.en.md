@@ -4,7 +4,7 @@
 
 An independent diagnostic and recovery tool for CINEMOOD IVI projectors with an Allwinner A33 and internal microSD storage.
 
-**Status: v0.1.0 preview.** The first wizard screen is implemented: USB detection, WinUSB verification and FEL version query. Operation on physical hardware still requires testing. SD image backup and restoration, USB Mass Storage and built-in ADB commands are not available yet.
+**Status: v0.1.1 preview.** The first wizard screen is implemented: USB detection, WinUSB verification and FEL version query. Operation on physical hardware still requires testing. SD image backup and restoration, USB Mass Storage and built-in ADB commands are not available yet.
 
 ## 1. What is FEL?
 
@@ -81,12 +81,12 @@ Do not replace ADB, hub, keyboard or card reader drivers. Do not disable driver-
 
 - Download the Windows x64 build ZIP from [Actions](https://github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/actions), from a successful Windows build run (downloading artifacts may require signing in to GitHub).
 - Extract and run `Cinemood-FEL-Toolkit.exe`. Go, .NET, Python, libusb, sunxi-fel and ADB are not required for FEL. The EXE is currently unsigned.
-- The first screen automatically checks USB; the RU/EN switch changes language without restarting.
+- The first screen automatically checks USB; the En / Ru switch changes language without restarting. The status appears at the top, with relevant recommendations below. Guide and Zadig links are clickable, with no manual check button.
 - Possible states: no FEL device, ADB interface detected (model/authorization not verified), WinUSB required, access error, multiple FEL devices, unsupported processor or verified A33 FEL.
 - If FEL responds, the application displays USB ID, driver, SoC, protocol version and scratchpad. Next is enabled only after successful A33 verification.
 - The second screen currently confirms the connection. There are no real SD-card operations. The version query does not read or write memory or the SD card.
 
-If verification fails, close other FEL tools and check the driver, cable and USB port. Reconnect the device and click Check again. After a transaction error, the application does not automatically repeat the FEL command until reconnection or manual verification.
+If verification fails, close other FEL tools and check the driver, cable and USB port. Once a WinUSB open error is resolved, verification continues automatically. After a transaction error, the application does not repeat the FEL command until reconnection; USB status continues to update automatically.
 
 ## 6. Build from source
 

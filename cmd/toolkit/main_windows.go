@@ -13,9 +13,11 @@ import (
 )
 
 const guide="https://github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit"
+const appVersion="0.1.1"
+const windowTitle="Cinemood FEL Toolkit v"+appVersion
 const (
- wmDestroy=2;wmSize=5;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorStatic=0x138
- idLang=101;idRefresh=102;idGuide=103;idZadig=104;idNext=105;idBack=106
+ wmDestroy=2;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
+ idLang=101;idLink=102;idNext=105;idBack=106
 )
 var(
  user=syscall.NewLazyDLL("user32.dll")
@@ -29,6 +31,12 @@ var(
  show=user.NewProc("ShowWindow")
  enable=user.NewProc("EnableWindow")
  move=user.NewProc("MoveWindow")
+ drawText=user.NewProc("DrawTextW")
+ fillRect=user.NewProc("FillRect")
+ drawFocus=user.NewProc("DrawFocusRect")
+ setCursor=user.NewProc("SetCursor")
+ invalidate=user.NewProc("InvalidateRect")
+ selectObject=gdi.NewProc("SelectObject")
  reg=user.NewProc("RegisterClassExW")
  getMessage=user.NewProc("GetMessageW")
  dispatch=user.NewProc("DispatchMessageW")
@@ -54,8 +62,11 @@ var(
  msgBox=user.NewProc("MessageBoxW")
  mainWindow uintptr
  instance uintptr
- font,smallFont,titleFont,statusFont uintptr
- whiteBrush,cardBrush uintptr
+ font,smallFont,titleFont,statusFont,linkFont,brandFont uintptr
+ whiteBrush,logoBrush,ruleBrush uintptr
+ handCursor uintptr
+ activeURL string
+ advancePending bool
  scale=96
  english=false
  page=1
@@ -79,6 +90,12 @@ type windowClass struct{
 }
 type message struct{Hwnd uintptr;Message uint32;WParam,LParam uintptr;Time uint32;X,Y int32;Private uint32}
 type rectangle struct{Left,Top,Right,Bottom int32}
+type drawItem struct {
+ CtlType, CtlID, ItemID, ItemAction, ItemState uint32
+ Hwnd, HDC uintptr
+ Rect rectangle
+ ItemData uintptr
+}
 type result struct{ generation uint64; state,detail,driver,key string; ver fel.Version; adb int }
 func w(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
 func tr(ru,en string)string{if english{return en};return ru}
@@ -90,106 +107,144 @@ func label(name string,x,y,ww,hh int,fontHandle uintptr){
 func button(name string,id,x,y,ww,hh int){
  add(name,"BUTTON",0x00010000|0x00000000,id,x,y,ww,hh,font)
 }
+// A keyboard-accessible native control rendered as an inline text link, not a command button.
+func link(name string,id,x,y,ww,hh int){
+ add(name,"BUTTON",0x00010000|0x0000000b,id,x,y,ww,hh,linkFont)
+}
+func place(name string,x,y,ww,hh int){
+ move.Call(controls[name],uintptr(px(x)),uintptr(px(y)),uintptr(px(ww)),uintptr(px(hh)),1)
+}
 func add(name,kind string,style uintptr,id,x,y,ww,hh int,f uintptr){
  h,_,_:=create.Call(0,uintptr(unsafe.Pointer(w(kind))),uintptr(unsafe.Pointer(w(""))),0x50000000|style,uintptr(px(x)),uintptr(px(y)),uintptr(px(ww)),uintptr(px(hh)),mainWindow,uintptr(id),instance,0)
  controls[name]=h
  send.Call(h,wmSetFont,f,1)
 }
-func text(name,s string){setText.Call(controls[name],uintptr(unsafe.Pointer(w(s))))}
+func text(name,s string){setText.Call(controls[name],uintptr(unsafe.Pointer(w(s))));if name=="lang"||name=="recommendationLink"||name=="back"{invalidate.Call(controls[name],0,0)}}
 func visible(name string,b bool){n:=uintptr(0);if b{n=5};show.Call(controls[name],n)}
 func enabled(name string,b bool){n:=uintptr(0);if b{n=1};enable.Call(controls[name],n)}
-func makeFont(size,weight int)uintptr{
- h,_,_:=createFont.Call(uintptr(-px(size)),0,0,0,uintptr(weight),0,0,0,1,0,0,5,0,uintptr(unsafe.Pointer(w("Segoe UI"))));return h
+func makeFont(size,weight int,underline uintptr)uintptr{
+ h,_,_:=createFont.Call(uintptr(-px(size)),0,0,0,uintptr(weight),0,underline,0,1,0,0,5,0,uintptr(unsafe.Pointer(w("Segoe UI"))));return h
 }
 func initUI(){
- label("brand",28,16,590,26,titleFont)
- button("lang",idLang,706,19,80,32)
- label("step",28,57,750,26,smallFont)
- label("heading",28,88,750,37,titleFont)
- label("sub",28,130,750,42,font)
- // Flat status section with a distinct native background.
- label("status",28,184,758,35,statusFont)
- label("detail",28,223,758,67,font)
- label("instructions",28,305,758,26,statusFont)
- label("body",28,343,758,168,font)
- button("refresh",idRefresh,28,525,165,36)
- button("guide",idGuide,205,525,212,36)
- button("zadig",idZadig,429,525,125,36)
- button("next",idNext,646,525,140,36)
- button("back",idBack,28,525,140,36)
- label("footer",28,583,758,38,smallFont)
+ label("status",26,24,638,34,statusFont)
+ link("lang",idLang,678,23,105,34)
+ label("detail",27,67,756,68,font)
+ label("rule1",26,145,756,1,smallFont)
+ label("instructions",27,169,756,29,titleFont)
+ link("recommendationLink",idLink,27,209,740,29)
+ label("body",27,244,756,180,font)
+ button("next",idNext,641,433,141,39)
+ link("back",idBack,27,433,120,39)
+ label("rule2",26,488,756,1,smallFont)
+ // Provisional original IdeaForge monogram; ChatGPT acknowledgement is independent text.
+ add("ifmark","STATIC",1|0x200,0,27,505,32,27,brandFont)
+ label("ifname",67,507,156,28,brandFont)
+ label("chatcredit",244,509,390,25,smallFont)
+ label("version",692,509,94,25,smallFont)
  render()
  startScan(false)
  setTimer.Call(mainWindow,1,500,0)
 }
+
+type connectionView struct { status,detail,heading,body,linkText,linkURL string }
+func viewFor(r result) connectionView {
+ var v connectionView
+ switch r.state {
+ case "ready":
+  v.status=tr("●  FEL доступен · Allwinner A33","●  FEL connected · Allwinner A33")
+  v.detail=fmt.Sprintf("USB 1F3A:EFE8  |  WinUSB  |  SoC 0x%04X  |  FEL %d\r\nScratchpad: 0x%08X",r.ver.SoC,r.ver.Protocol,r.ver.Scratchpad)
+  v.heading=tr("Устройство готово","Device ready")
+  v.body=tr("Соединение подтверждено ответом BootROM.\r\nНажмите «Далее», чтобы перейти к операциям.\r\nНаличие SD-карты не требуется.\r\nМодель платы CINEMOOD пока не проверена; команды записи отключены.","The BootROM response confirms the connection.\r\nClick Next to continue to operations.\r\nAn SD card is not required.\r\nThe CINEMOOD board model is not yet verified; writes are disabled.")
+ case "driver":
+  v.status=tr("●  FEL обнаружен · требуется WinUSB","●  FEL detected · WinUSB required")
+  v.detail=tr("USB 1F3A:EFE8  |  Драйвер: ","USB 1F3A:EFE8  |  Driver: ")+r.driver
+  v.heading=tr("Установите драйвер WinUSB","Install the WinUSB driver")
+  v.linkText=tr("Скачать Zadig с официального сайта  ↗","Download Zadig from the official website  ↗")
+  v.linkURL="https://zadig.akeo.ie/"
+  v.body=tr("1. Запустите Zadig и включите Options → List All Devices.\r\n2. Выберите ТОЛЬКО устройство с USB ID 1F3A:EFE8.\r\n3. Выберите WinUSB и нажмите Install Driver / Replace Driver.\r\n4. Закройте Zadig; при необходимости переподключите USB.\r\nСтатус обновится автоматически.","1. Open Zadig and select Options → List All Devices.\r\n2. Select ONLY the device with USB ID 1F3A:EFE8.\r\n3. Select WinUSB and click Install Driver / Replace Driver.\r\n4. Close Zadig; reconnect USB if needed.\r\nThe status updates automatically.")
+ case "openerror","error":
+  v.status=tr("●  FEL обнаружен · проверка не удалась","●  FEL detected · verification failed")
+  v.detail="USB 1F3A:EFE8  |  WinUSB\r\n"+r.detail
+  v.heading=tr("Проверьте USB-подключение","Check the USB connection")
+  v.linkText=tr("Инструкция по установке WinUSB  ↗","WinUSB installation guide  ↗")
+  v.linkURL=guide+"/blob/main/README.md"
+  if english{v.linkURL=guide+"/blob/main/README.en.md"}
+  v.body=tr("Закройте sunxi-fel и другие утилиты FEL.\r\nПроверьте WinUSB, кабель и USB-порт.\r\nНе заменяйте драйверы других устройств.","Close sunxi-fel and any other FEL utilities.\r\nCheck WinUSB, cable and USB port.\r\nDo not replace drivers for unrelated devices.")
+  if r.state=="error"{
+   v.body+=tr("\r\nПереподключите кубик: программа проверит FEL автоматически.","\r\nReconnect the projector: FEL will be checked automatically.")
+  }else{
+   v.body+=tr("\r\nПосле освобождения устройства проверка продолжится автоматически.","\r\nVerification resumes automatically when the device is available.")
+  }
+ case "unsupported":
+  v.status=tr("●  FEL отвечает · процессор не поддержан","●  FEL responding · unsupported chip/protocol")
+  v.detail=fmt.Sprintf("USB 1F3A:EFE8  |  WinUSB  |  SoC 0x%04X  |  FEL %d",r.ver.SoC,r.ver.Protocol)
+  v.heading=tr("Подключите поддерживаемый кубик","Connect a supported projector")
+  v.body=tr("Эта версия поддерживает только Allwinner A33 (0x1667), FEL 1.\r\nНикаких записей не выполнено.","This version supports only Allwinner A33 (0x1667), FEL 1.\r\nNothing was written.")
+ case "multiple":
+  v.status=tr("●  Обнаружено несколько устройств FEL","●  Multiple FEL devices detected")
+  v.detail="USB 1F3A:EFE8"
+  v.heading=tr("Оставьте подключённым только кубик","Keep only the projector connected")
+  v.body=tr("Отключите остальные устройства Allwinner.\r\nПрограмма не выбирает устройство автоматически.","Disconnect the other Allwinner devices.\r\nThe application will not select a target automatically.")
+ case "adb":
+  v.status=tr("●  Обнаружен ADB · FEL не активен","●  ADB detected · FEL not active")
+  v.detail=tr("Модель устройства и авторизация ADB пока не проверены.","Device model and ADB authorization have not been verified.")
+  v.heading=tr("Переведите кубик в FEL","Switch the projector to FEL")
+  v.linkText="Android SDK Platform-Tools  ↗"
+  v.linkURL="https://developer.android.com/tools/releases/platform-tools"
+  v.body=tr("Если ADB авторизован: adb reboot efex.\r\nИли выключите кубик, зажмите «Вправо», подключите USB,\r\nвключите и трижды коротко нажмите Power.\r\nСтатус обновится автоматически. Встроенные команды ADB в разработке.","If ADB is authorized: adb reboot efex.\r\nOr shut down, hold Right, connect USB, power on,\r\nthen briefly press Power three times.\r\nStatus updates automatically. Built-in ADB commands are in development.")
+ case "scanerror":
+  v.status=tr("●  Не удалось проверить USB","●  USB scan failed")
+  v.detail=r.detail
+  v.heading=tr("Дождитесь следующей проверки","Wait for the next check")
+  v.body=tr("Проверка USB продолжится автоматически.\r\nЕсли ошибка сохраняется, перезапустите программу.","USB scanning continues automatically.\r\nIf the error persists, restart the application.")
+ case "none":
+  v.status=tr("○  Устройство не подключено в FEL","○  No device connected in FEL")
+  v.detail=tr("Ожидается USB 1F3A:EFE8. Проверка выполняется автоматически.","Waiting for USB 1F3A:EFE8. Checking automatically.")
+  v.heading=tr("Как войти в FEL","How to enter FEL")
+  v.body=tr("1. Выключите кубик и отсоедините USB. Зажмите «Вправо».\r\n2. Удерживая кнопку, подключите USB к ПК.\r\n3. Включите кубик и трижды коротко нажмите Power.\r\n4. Подождите и отпустите «Вправо».\r\nБез SD-карты FEL может активироваться сразу при подключении USB.","1. Shut down the projector and unplug USB. Hold Right.\r\n2. Keep holding Right and connect USB to the PC.\r\n3. Power on, then press Power briefly three times.\r\n4. Wait and release Right.\r\nWithout an SD card, connecting USB may enter FEL immediately.")
+  v.linkText=tr("Другие способы входа в FEL  ↗","Other ways to enter FEL  ↗")
+  v.linkURL=guide
+  if english{v.linkURL=guide+"/blob/main/README.en.md"}
+ default:
+  v.status=tr("○  Проверяем USB…","○  Checking USB…")
+  v.heading=tr("Подключите кубик","Connect the projector")
+  v.body=tr("Используйте USB-кабель с передачей данных.","Use a USB data cable.")
+ }
+ return v
+}
 func render(){
- text("brand","Cinemood FEL Toolkit")
- text("lang",tr("English","Русский"))
- text("step",tr("ПОДКЛЮЧЕНИЕ   /   ОПЕРАЦИИ","CONNECTION   /   OPERATIONS"))
- text("heading",tr("Подключите кубик в режиме FEL","Connect your projector in FEL mode"))
- text("sub",tr("Программа проверит соединение через USB. Данные на карте не изменяются.","The application verifies the USB connection. Card contents are not modified."))
- text("refresh",tr("Проверить снова","Check again"))
- text("guide",tr("Инструкция FEL","FEL guide"))
- text("zadig","Zadig")
+ text("lang","En / Ru")
  text("next",tr("Далее  ›","Next  ›"))
  text("back",tr("‹  Назад","‹  Back"))
- text("footer",tr("IdeaForge   •   Создано при помощи ChatGPT    |    v0.1.0 preview","IdeaForge   •   Developed with ChatGPT    |    v0.1.0 preview"))
+ text("ifmark","IF")
+ text("ifname","IdeaForge")
+ text("chatcredit",tr("Разработано с помощью ChatGPT","Developed with ChatGPT"))
+ text("version","v"+appVersion)
  r:=last
  ready:=r.state=="ready"&&!dirty
  if page==2&&!ready{page=1}
- visible("back",page==2);visible("refresh",page==1);visible("next",page==1)
- enabled("next",ready&&!busy)
- if page==2 {
-  text("step",tr("ПОДКЛЮЧЕНИЕ   /   ОПЕРАЦИИ  (2/2)","CONNECTION   /   OPERATIONS  (2/2)"))
-  text("heading",tr("Подключение установлено","Connection established"))
-  text("sub",tr("FEL готов к следующему этапу разработки.","FEL is ready for the next development stage."))
- }
- var status,detail,body string
- switch r.state {
- case "ready":
-  status=tr("●  FEL доступен · Allwinner A33","●  FEL connected · Allwinner A33")
-  detail=fmt.Sprintf("USB 1F3A:EFE8  |  WinUSB  |  SoC 0x%04X  |  FEL %d\r\nScratchpad: 0x%08X",r.ver.SoC,r.ver.Protocol,r.ver.Scratchpad)
-  body=tr("Соединение подтверждено ответом BootROM.\r\nМожно перейти далее. Наличие SD-карты не требуется.\r\nМодель платы CINEMOOD пока не проверена; команды записи отключены.","The BootROM response confirms the connection.\r\nYou can continue. An SD card is not required.\r\nThe CINEMOOD board model is not yet verified; write commands are disabled.")
- case "driver":
-  status=tr("●  FEL обнаружен — требуется WinUSB","●  FEL detected — WinUSB required")
-  detail=tr("USB 1F3A:EFE8  |  Драйвер: ","USB 1F3A:EFE8  |  Driver: ")+r.driver
-  body=tr("1. Запустите Zadig и включите Options → List All Devices.\r\n2. Выберите ТОЛЬКО устройство с USB ID 1F3A:EFE8.\r\n3. Выберите WinUSB и установите драйвер.\r\n4. Закройте Zadig; при необходимости переподключите USB.","1. Open Zadig and select Options → List All Devices.\r\n2. Select ONLY the device with USB ID 1F3A:EFE8.\r\n3. Select WinUSB and install the driver.\r\n4. Close Zadig; reconnect USB if needed.")
- case "error":
-  status=tr("●  FEL обнаружен — проверка не удалась","●  FEL detected — verification failed")
-  detail="USB 1F3A:EFE8  |  WinUSB\r\n"+r.detail
-  body=tr("Закройте sunxi-fel и другие утилиты FEL.\r\nПроверьте установку WinUSB, кабель и USB-порт.\r\nПосле переподключения повторите проверку.\r\nНе заменяйте драйверы других устройств.","Close sunxi-fel and any other FEL utilities.\r\nCheck WinUSB installation, cable and USB port.\r\nReconnect USB and check again.\r\nDo not replace drivers for unrelated devices.")
- case "unsupported":
-  status=tr("●  FEL отвечает — процессор/протокол не поддержан","●  FEL responding — unsupported chip/protocol")
-  detail=fmt.Sprintf("USB 1F3A:EFE8  |  WinUSB  |  SoC 0x%04X  |  FEL %d",r.ver.SoC,r.ver.Protocol)
-  body=tr("Эта версия поддерживает только Allwinner A33 (0x1667), FEL 1.\r\nПодключите совместимый кубик. Никаких записей не выполнено.","This version supports only Allwinner A33 (0x1667), FEL 1.\r\nConnect a compatible projector. Nothing was written.")
- case "multiple":
-  status=tr("●  Обнаружено несколько устройств FEL","●  Multiple FEL devices detected")
-  detail="USB 1F3A:EFE8"
-  body=tr("Отключите остальные устройства Allwinner.\r\nПрограмма не выбирает устройство автоматически.","Disconnect the other Allwinner devices.\r\nThe application will not select a target automatically.")
- case "adb":
-  status=tr("●  Обнаружен интерфейс ADB — FEL ещё не активен","●  ADB interface detected — FEL is not active")
-  detail=tr("Модель устройства и авторизация ADB пока не проверены.","Device model and ADB authorization have not been verified.")
-  body=tr("Войти в FEL можно через авторизованный ADB: adb reboot efex.\r\nВстроенное управление ADB появится позднее.\r\nИли используйте кнопки: выключите кубик, зажмите «Вправо»,\r\nподключите USB, включите и трижды коротко нажмите Power.","Use authorized ADB to enter FEL: adb reboot efex.\r\nBuilt-in ADB controls will be added later.\r\nOr use the buttons: shut down, hold Right, connect USB,\r\npower on, then briefly press Power three times.")
- case "scanerror":
-  status=tr("●  Не удалось проверить USB","●  USB scan failed")
-  detail=r.detail
-  body=tr("Повторите проверку. Если ошибка сохраняется, перезапустите программу.","Check again. If the error persists, restart the application.")
- case "none":
-  status=tr("○  Устройство FEL не подключено","○  No FEL device connected")
-  detail=tr("Ожидается USB 1F3A:EFE8. Проверка выполняется автоматически.","Waiting for USB 1F3A:EFE8. Checking automatically.")
-  body=tr("1. Выключите кубик и отсоедините USB. Зажмите «Вправо».\r\n2. Удерживая кнопку, подключите USB к ПК.\r\n3. Включите кубик и трижды коротко нажмите Power.\r\n4. Подождите и отпустите «Вправо».\r\nБез SD-карты FEL может активироваться сразу при подключении USB.","1. Shut down the projector and unplug USB. Hold Right.\r\n2. Keep holding Right and connect USB to the PC.\r\n3. Power on, then press Power briefly three times.\r\n4. Wait and release Right.\r\nWithout an SD card, connecting USB may enter FEL immediately.")
- default:
-  status=tr("○  Проверяем USB…","○  Checking USB…")
-  body=tr("Подключите кубик USB-кабелем передачи данных.","Connect the projector with a USB data cable.")
- }
- if busy&&dirty{status=tr("○  Проверяем USB…","○  Checking USB…");detail=""}
- text("status",status);text("detail",detail)
- text("instructions",tr("Что делать дальше","What to do next"))
+ visible("back",page==2);visible("next",page==1)
+ // Do not flicker the button during ordinary USB polling. Clicking it always
+ // requests a fresh successful VERSION response before entering page 2.
+ enabled("next",ready&&!advancePending)
+ if busy&&dirty{r=result{}}
+ v:=viewFor(r)
  if page==2{
-  body=tr("Сохранение образа, восстановление, USB-диск и диагностика карты — в разработке.\r\nВ этой версии доступна только проверка соединения.\r\nВернитесь назад для проверки другого устройства.","Image backup, restore, USB disk and card diagnostics are in development.\r\nThis version supports connection verification only.\r\nGo back to check another device.")
+  v.heading=tr("Операции с устройством","Device operations")
+  v.body=tr("Сохранение образа, восстановление, USB-диск и диагностика карты — в разработке.\r\nВ этой версии доступна только проверка соединения.","Image backup, restore, USB disk and card diagnostics are in development.\r\nThis version supports connection verification only.")
+  v.linkText="";v.linkURL=""
  }
- text("body",body)
+ if advancePending{
+  v.heading=tr("Проверяем соединение перед переходом…","Verifying the connection before continuing…")
+ }
+ text("status",v.status);text("detail",v.detail)
+ text("instructions",v.heading);text("body",v.body)
+ activeURL=v.linkURL
+ text("recommendationLink",v.linkText)
+ visible("recommendationLink",v.linkURL!="")
+ if v.linkURL!=""{place("body",27,243,756,174)}else{place("body",27,210,756,207)}
 }
+
 func scan(blocked string)result{
  inv,e:=winusb.Scan()
  if e!=nil{return result{state:"scanerror",detail:e.Error()}}
@@ -201,9 +256,10 @@ func scan(blocked string)result{
  if !strings.EqualFold(d.Service,"WinUSB"){
   r.state="driver";if r.driver==""{r.driver="—"};return r
  }
- // No automatic retries after a failed FEL transaction; wait for removal or explicit recheck.
+ // No automatic retry of a partial FEL transaction: wait for a new USB session.
+ // Failed transport opens are safe to retry automatically.
  if blocked==key{return result{state:"blocked",key:key,driver:d.Service}}
- t,e:=winusb.Open(d);if e!=nil{r.state="error";r.detail=e.Error();return r}
+ t,e:=winusb.Open(d);if e!=nil{r.state="openerror";r.detail=e.Error();return r}
  defer t.Close()
  v,e:=fel.QueryVersion(t)
  if e!=nil{r.state="error";r.detail=e.Error();return r}
@@ -232,6 +288,7 @@ func tick(){
   last=r
   lastCompleted=time.Now()
   if dirty{dirty=false}
+  if advancePending{advancePending=false;if r.state=="ready"{page=2}}
   render()
  default:
  }
@@ -249,28 +306,59 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   tick();return 0
  case wmDeviceChange:
   // Invalidate immediately and let the next scan verify the current connection.
-  generation++;last=result{};lastError="";page=1;dirty=true
+  generation++;last=result{};lastError="";page=1;dirty=true;advancePending=false
   render()
   if !busy{startScan(true)}
   return 0
  case wmCommand:
   switch wp&0xffff{
   case idLang:english=!english;render()
-  case idRefresh:if !busy{startScan(true)}
-  case idGuide:
-   url:=guide;if english{url+="/blob/main/README.en.md"};openURL(url)
-  case idZadig:openURL("https://zadig.akeo.ie/")
-  case idNext:if last.state=="ready"&&!dirty&&!busy{page=2;render()}
+  case idLink:if activeURL!=""{openURL(activeURL)}
+  case idNext:
+   if last.state=="ready"&&!dirty&&!advancePending{
+    advancePending=true
+    if !busy{startScan(false)}
+    render()
+   }
   case idBack:page=1;render()
   }
   return 0
+ case wmDrawItem:
+  // Draw inline links with an underline, link color and keyboard focus.
+  // LPARAM is a pointer to a Windows-owned DRAWITEMSTRUCT for this message.
+  item:=(*drawItem)(*(*unsafe.Pointer)(unsafe.Pointer(&lp)))
+  if item!=nil&&(item.CtlID==idLang||item.CtlID==idLink||item.CtlID==idBack){
+   fillRect.Call(item.HDC,uintptr(unsafe.Pointer(&item.Rect)),whiteBrush)
+   setBkMode.Call(item.HDC,1)
+   setTextColor.Call(item.HDC,rgb(27,88,157))
+   old,_,_:=selectObject.Call(item.HDC,linkFont)
+   buf:=make([]uint16,768)
+   n,_,_:=user.NewProc("GetWindowTextW").Call(item.Hwnd,uintptr(unsafe.Pointer(&buf[0])),uintptr(len(buf)))
+   r:=item.Rect;r.Left+=int32(px(1));r.Right-=int32(px(1))
+   flags:=uintptr(0x20|0x4|0x800) // SINGLELINE, VCENTER, NOPREFIX
+   if item.CtlID==idLang{flags|=1}
+   drawText.Call(item.HDC,uintptr(unsafe.Pointer(&buf[0])),n,uintptr(unsafe.Pointer(&r)),flags)
+   if item.ItemState&0x10!=0{drawFocus.Call(item.HDC,uintptr(unsafe.Pointer(&item.Rect)))}
+   selectObject.Call(item.HDC,old)
+   return 1
+  }
+ case wmSetCursor:
+  if wp==controls["lang"]||wp==controls["recommendationLink"]||wp==controls["back"]{
+   setCursor.Call(handCursor);return 1
+  }
  case wmCtlColorStatic:
+  if lp==controls["rule1"]||lp==controls["rule2"]{return ruleBrush}
+  if lp==controls["ifmark"]{
+   setBkMode.Call(wp,2)
+   gdi.NewProc("SetBkColor").Call(wp,rgb(31,67,108))
+   setTextColor.Call(wp,rgb(255,255,255));return logoBrush
+  }
   setBkMode.Call(wp,1)
   color:=rgb(30,46,61)
   if lp==controls["status"]{
-   if last.state=="ready"&&!dirty{color=rgb(0,119,89)}else if last.state=="error"||last.state=="driver"||last.state=="unsupported"{color=rgb(161,82,0)}else{color=rgb(37,95,148)}
+   if last.state=="ready"&&!dirty{color=rgb(0,119,89)}else if last.state=="error"||last.state=="openerror"||last.state=="driver"||last.state=="unsupported"{color=rgb(161,82,0)}else{color=rgb(37,95,148)}
   }
-  if lp==controls["footer"]||lp==controls["step"]{color=rgb(88,105,120)}
+  if lp==controls["chatcredit"]||lp==controls["version"]{color=rgb(88,105,120)}
   setTextColor.Call(wp,color)
   return whiteBrush
  }
@@ -283,22 +371,26 @@ func main(){
  if dc!=0{n,_,_:=caps.Call(dc,88);if n>=96&&n<=384{scale=int(n)};releaseDC.Call(0,dc)}
  instance,_,_=module.Call(0)
  whiteBrush,_,_=createBrush.Call(rgb(255,255,255))
- font=makeFont(17,400);smallFont=makeFont(14,400);titleFont=makeFont(24,600);statusFont=makeFont(20,600)
+ logoBrush,_,_=createBrush.Call(rgb(31,67,108))
+ ruleBrush,_,_=createBrush.Call(rgb(222,229,236))
+ font=makeFont(17,400,0);smallFont=makeFont(14,400,0);titleFont=makeFont(20,600,0);statusFont=makeFont(23,600,0)
+ linkFont=makeFont(16,400,1);brandFont=makeFont(17,600,0)
+ handCursor,_,_=loadCursor.Call(0,32649)
  cursor,_,_:=loadCursor.Call(0,32512)
  icon,_,_:=loadIcon.Call(0,32512)
  name:=w("IdeaForgeCinemoodFEL")
  wc:=windowClass{Style:3,Proc:syscall.NewCallback(wndProc),Instance:instance,Cursor:cursor,Icon:icon,IconSmall:icon,Brush:whiteBrush,ClassName:name}
  wc.Size=uint32(unsafe.Sizeof(wc))
  r,_,_:=reg.Call(uintptr(unsafe.Pointer(&wc)))
- if r==0{msgBox.Call(0,uintptr(unsafe.Pointer(w("Cannot register window"))),uintptr(unsafe.Pointer(w("Cinemood FEL Toolkit"))),16);return}
+ if r==0{msgBox.Call(0,uintptr(unsafe.Pointer(w("Cannot register window"))),uintptr(unsafe.Pointer(w(windowTitle))),16);return}
  const style=0x00CA0000 // caption, system menu, minimize box; fixed logical layout
- bounds:=rectangle{Right:int32(px(814)),Bottom:int32(px(625))}
+ bounds:=rectangle{Right:int32(px(814)),Bottom:int32(px(546))}
  rect.Call(uintptr(unsafe.Pointer(&bounds)),style,0,0)
- mainWindow,_,_=create.Call(0,uintptr(unsafe.Pointer(name)),uintptr(unsafe.Pointer(w("Cinemood FEL Toolkit"))),style,0x80000000,0x80000000,uintptr(bounds.Right-bounds.Left),uintptr(bounds.Bottom-bounds.Top),0,0,instance,0)
- if mainWindow==0{msgBox.Call(0,uintptr(unsafe.Pointer(w("Cannot create window"))),uintptr(unsafe.Pointer(w("Cinemood FEL Toolkit"))),16);return}
+ mainWindow,_,_=create.Call(0,uintptr(unsafe.Pointer(name)),uintptr(unsafe.Pointer(w(windowTitle))),style,0x80000000,0x80000000,uintptr(bounds.Right-bounds.Left),uintptr(bounds.Bottom-bounds.Top),0,0,instance,0)
+ if mainWindow==0{msgBox.Call(0,uintptr(unsafe.Pointer(w("Cannot create window"))),uintptr(unsafe.Pointer(w(windowTitle))),16);return}
  initUI()
  show.Call(mainWindow,5)
  var msg message
  for{r,_,_:=getMessage.Call(uintptr(unsafe.Pointer(&msg)),0,0,0);if int32(r)<=0{break};translate.Call(uintptr(unsafe.Pointer(&msg)));dispatch.Call(uintptr(unsafe.Pointer(&msg)))}
- for _,f:=range []uintptr{font,smallFont,titleFont,statusFont,whiteBrush}{if f!=0{deleteObject.Call(f)}}
+ for _,f:=range []uintptr{font,smallFont,titleFont,statusFont,brandFont,linkFont,whiteBrush,logoBrush,ruleBrush}{if f!=0{deleteObject.Call(f)}}
 }
