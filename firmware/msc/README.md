@@ -2,11 +2,13 @@
 
 Private testing only. Test VID/PID 1209:0001 is not unique. Do not use it for production or redistributed devices: https://pid.codes/1209/0001/.
 
-The host validates the card using the existing SDHC/SDXC probe, checks the inherited 12 MHz/1-bit readback where available, stages a verified image in 0x2000..0x4fff and config in 0x5000..0x501f, and hands control to the gadget. BootROM stack region starts at 0x5c00; gadget uses its own stack at 0x5b00 and does not return. No DRAM, NAND, SD writes or system settings are required. On failed/unconfirmed handoff re-enter FEL physically. Full Speed PIO, BOT, one LUN; no writable export. SCSI sends DATA PROTECT for media-changing commands, advertises WP in MODE SENSE, and only exposes a fixed CMD17 read callback.
+The host validates the card using the existing SDHC/SDXC probe, reads SCR, selects up to 24 MHz and four-bit default-speed mode, checks first-sector CRC32, stages a verified image in 0x2000..0x4fff and config in 0x5000..0x503b, and hands control to the gadget. BootROM stack region starts at 0x5c00; the gadget uses its own stack at 0x5b00. USB High Speed with Full Speed fallback, word-wide FIFO PIO, BOT, one LUN; no writable export. SCSI sends DATA PROTECT for media-changing commands, advertises WP in MODE SENSE, and only exposes fixed CMD17/CMD18 read commands (auto-CMD12 for multi-block). A failed SD command stops further reads until a new session. On eject (after CSW), USB deconfiguration, disconnect or sustained suspend the helper detaches USB, restores saved MMC2 CCU/GPIO state, resets USB0 and jumps to the normal FEL BootROM entry. This is experimental; host port disable may require replugging and manual FEL entry may still be necessary. Long selective suspend can cause exit. No DRAM, NAND, SD writes or persistent system settings are required. No CMD6 speed-mode switching or 50 MHz clock is attempted; 24 MHz is the previously validated SD clock.
 
 Sources of register definitions and protocol:
 - https://github.com/torvalds/linux/blob/master/drivers/usb/musb/sunxi.c (A33 controller register map)
 - https://sources.debian.org/src/sunxi-tools/1.4.2%2Bgit20240825.4390ca-1/soc_info.c/ (A33 SRAM reserved regions)
+- https://github.com/linux-sunxi/sunxi-tools/issues/111 (FEL re-entry and clean peripheral state)
+- https://github.com/torvalds/linux/blob/master/drivers/mmc/host/sunxi-mmc.c (multi-block auto-stop)
 - https://www.usb.org/document-library/mass-storage-bulk-only-10 (USB BOT)
 - https://pid.codes/1209/0001/ (test PID policy)
 

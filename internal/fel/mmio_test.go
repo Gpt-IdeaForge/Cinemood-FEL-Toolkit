@@ -121,12 +121,13 @@ func TestSDTimingIncludesResultRead(t *testing.T){
 
 func TestLaunchMassStorageTerminal(t *testing.T){
  code:=bytes.Repeat([]byte{0x42},64)
- old:=make([]byte,0x3020);image:=make([]byte,0x3020);copy(image,code)
- binary.LittleEndian.PutUint32(image[0x3000:],0x4d534331);binary.LittleEndian.PutUint32(image[0x3004:],123)
+ old:=make([]byte,0x303c);image:=make([]byte,0x303c);copy(image,code)
+ binary.LittleEndian.PutUint32(image[0x3000:],0x4d534332);binary.LittleEndian.PutUint32(image[0x3004:],123)
  serial:="CFT0123456789ABCDEF";copy(image[0x3008:],serial)
+ restore:=[7]uint32{1,2,3,4,5,6,7};for i,v:=range restore{binary.LittleEndian.PutUint32(image[0x3020+4*i:],v)}
  input:=bytes.Join([][]byte{readReply(old),writeReply(),readReply(image),exeReply()},nil)
  m:=&mock{input:bytes.NewReader(input)};s:=&MMIO{rw:m}
- sent,e:=s.LaunchMassStorage(code,123,serial)
+ sent,e:=s.LaunchMassStorage(code,123,serial,restore)
  if !sent||e!=nil||!s.terminal||m.input.Len()!=0{t.Fatalf("terminal launch: %v %v",sent,e)}
  n:=m.output.Len()
  if e=s.Close();e!=nil||m.output.Len()!=n{t.Fatal("wrote SRAM after handoff")}

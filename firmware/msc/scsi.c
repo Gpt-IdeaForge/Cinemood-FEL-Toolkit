@@ -19,6 +19,7 @@ static int write_like(uint8_t op){
   return 1;
  default:return 0;}
 }
+static uint8_t batch[CFT_BATCH*512u] __attribute__((aligned(4)));
 int bot_command(disk_t *d,const io_t *io,const uint8_t *cbw,unsigned cbw_len){
  if(cbw_len!=31||le32(cbw)!=0x43425355||cbw[12]&0x7f||cbw[13]!=0||
     cbw[14]<1||cbw[14]>16||le32(cbw+8)>CFT_MAX_TRANSFER)return -2;
@@ -27,13 +28,15 @@ int bot_command(disk_t *d,const io_t *io,const uint8_t *cbw,unsigned cbw_len){
  const uint8_t *c=cbw+15;
  uint8_t op=c[0],buf[512],csw[13];
  uint32_t n=0,lba=0,count=0,alloc=0;
- int readcmd=0;
+ int readcmd=0,eject=0;
  zero(buf,sizeof(buf));
  if(cbw[14]<cdb_size(op)){status=1;sense(d,5,0x24);}
  else if(write_like(op)){status=1;sense(d,7,0x27);}
  else switch(op){
+ case 0x1b: /* START STOP UNIT: eject only after successful CSW */
+  if(!host&&(c[4]&0xf3)==2)eject=1;
+  break;
  case 0x00: /* TEST UNIT READY */
- case 0x1b: /* START STOP UNIT: no media mutation, eject is host-side */
  case 0x1e: /* PREVENT/ALLOW */
  case 0x35: /* SYNCHRONIZE CACHE: nothing is dirty */
  case 0x91:
@@ -79,10 +82,11 @@ int bot_command(disk_t *d,const io_t *io,const uint8_t *cbw,unsigned cbw_len){
  if(readcmd&&!status){
   if(count&&(lba>=d->blocks||count>d->blocks-lba)){status=1;sense(d,5,0x21);}
   else if(count>CFT_MAX_TRANSFER/512u||host!=count*512u||(host&&!in)){status=2;sense(d,5,0x24);}
-  else for(uint32_t i=0;i<count;i++){
-   if(io->read(lba+i,buf)){status=1;sense(d,3,0x11);break;}
-   if(io->send(buf,512))return -1;
-   sent+=512;
+  else for(uint32_t i=0;i<count;){
+   uint32_t k=min(CFT_BATCH,count-i);
+   if(io->read(lba+i,k,batch)){status=1;sense(d,3,0x11);break;}
+   if(io->send(batch,k*512u))return -1;
+   sent+=k*512u;i+=k;
   }
  }else if(!status&&n){
   if(!in&&host){status=2;sense(d,5,0x24);}
@@ -98,8 +102,10 @@ int bot_command(disk_t *d,const io_t *io,const uint8_t *cbw,unsigned cbw_len){
   if(!status){status=2;sense(d,5,0x24);}
  }
  /* Terminate a short IN phase before CSW, including exactly packet-aligned short data. */
- if(in&&sent<host&&sent%64==0&&io->send(buf,0))return -1;
+ if(in&&sent<host&&io->packet&&sent%io->packet==0&&io->send(buf,0))return -1;
  putle(csw,0x53425355);copy(csw+4,cbw+4,4);
  putle(csw+8,host-sent);csw[12]=status;
- return io->send(csw,13)?-1:0;
+ if(io->send(csw,13))return -1;
+ if(eject&&!status)d->eject=1;
+ return 0;
 }

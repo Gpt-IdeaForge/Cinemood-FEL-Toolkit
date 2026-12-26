@@ -29,6 +29,8 @@ var (
  listSize=cfg.NewProc("CM_Get_Device_Interface_List_SizeW")
  listPaths=cfg.NewProc("CM_Get_Device_Interface_ListW")
  nodeStatus=cfg.NewProc("CM_Get_DevNode_Status")
+ nodeParent=cfg.NewProc("CM_Get_Parent")
+ nodeID=cfg.NewProc("CM_Get_Device_IDW")
  initialize=usb.NewProc("WinUsb_Initialize")
  free=usb.NewProc("WinUsb_Free")
  queryInterface=usb.NewProc("WinUsb_QueryInterfaceSettings")
@@ -138,9 +140,47 @@ func Scan()(Inventory,error){
    parts:=strings.Split(instance,"\\")
    if len(parts)>=2{dev.HardwareID=parts[0]+"\\"+parts[1]}
   }
+  if kind=="msc"{dev.MSCKey=MSCSerial(instance)}
   switch kind{case "fel":result.FEL=append(result.FEL,dev);case "adb":result.ADB=append(result.ADB,dev);case "msc":result.MSC=append(result.MSC,dev);case "unknown":result.Unknown=append(result.Unknown,dev)}
  }
+ // USBSTOR child evidence remains valid even when Windows generates a
+ // different USB instance suffix, or the USB parent has no DN_STARTED flag.
+ // A matching SCSI disk must descend from the exact temporary USB VID/PID.
+ collectMSCDisks(&result)
  return result,nil
+}
+func collectMSCDisks(inv *Inventory){
+ h,_,_:=getDevs.Call(0,uintptr(unsafe.Pointer(w("USBSTOR"))),0,0x06)
+ if h==^uintptr(0){return}
+ defer destroy.Call(h)
+ for i:=uintptr(0);;i++{
+  d:=devInfo{};d.Size=uint32(unsafe.Sizeof(d))
+  r,_,_:=enumDev.Call(h,i,uintptr(unsafe.Pointer(&d)));if r==0{break}
+  instance,e:=deviceID(h,&d);if e!=nil||!mscDiskIdentity(instance){continue}
+  parent:=d.Inst
+  for depth:=0;depth<8;depth++{
+   var next uint32
+   r,_,_:=nodeParent.Call(uintptr(unsafe.Pointer(&next)),uintptr(parent),0)
+   if r!=0{break};parent=next
+   b:=make([]uint16,1024)
+   r,_,_ = nodeID.Call(uintptr(parent),uintptr(unsafe.Pointer(&b[0])),uintptr(len(b)),0)
+   if r!=0{break}
+   id:=syscall.UTF16ToString(b)
+   if !idsMatch([]string{id},MSCID){continue}
+   serial:=MSCSerial(id)
+   childSerial:=MSCSerial(instance)
+   if serial!=""&&childSerial!=""&&serial!=childSerial{break}
+   if serial==""{serial=childSerial};if serial==""{serial=MSCVerifiedKey}
+   var flags,problem uint32
+   status,_,_:=nodeStatus.Call(uintptr(unsafe.Pointer(&flags)),uintptr(unsafe.Pointer(&problem)),uintptr(d.Inst),0)
+   if status==0&&flags&0x400!=0{break}
+   index:=-1
+   for j,v:=range inv.MSC{if strings.EqualFold(v.Instance,id){index=j;break}}
+   dev:=Device{Instance:id,Service:"USBSTOR",Name:"Cinemood SD RO",HardwareID:MSCID,StatusKnown:status==0,Started:true,MSCVerified:true,MSCKey:serial}
+   if index<0{inv.MSC=append(inv.MSC,dev)}else{inv.MSC[index]=dev}
+   break
+  }
+ }
 }
 func paths(d Device)([]string,error){
  var result []string

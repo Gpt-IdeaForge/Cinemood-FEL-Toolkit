@@ -14,10 +14,11 @@ import (
 type mscEvent struct{
  sent,blocked bool
  capacity uint64
+ clock,width uint32
  err error
 }
 var(
- mscActive,mscStarted,mscSent bool
+ mscActive,mscStarted,mscSent,mscSeen bool
  mscKey,mscSerial string
  mscGeneration uint64
  mscWhen,mscWaitScanUntil time.Time
@@ -25,19 +26,19 @@ var(
  mscEvents=make(chan mscEvent,1)
 )
 func resetMSCView(){
- mscActive=false;mscStarted=false;mscSent=false
+ mscActive=false;mscStarted=false;mscSent=false;mscSeen=false
  mscKey="";mscSerial="";mscLast=mscEvent{};mscWhen=time.Time{}
  mscWaitScanUntil=time.Time{}
 }
 func queueMSC(){
  if page!=5||operationActive()||dirty||last.state!="ready"{return}
  g,key:=generation,last.key
- prompt:=tr("Запустить экспериментальный USB-накопитель только для чтения?\r\n\r\nFEL временно исчезнет. Windows должна подключить карту через USBSTOR. Для выхода потребуется безопасное извлечение и выключение кубика. Не соглашайтесь на форматирование.\r\n\r\nРежим предназначен для частного тестирования.","Start the experimental read-only USB disk?\r\n\r\nFEL will temporarily disappear. Windows should connect the card through USBSTOR. To exit, safely eject and power off the projector. Do not accept formatting prompts.\r\n\r\nThis mode is for private testing.")
+ prompt:=tr("Запустить экспериментальный USB-накопитель только для чтения?\r\n\r\nFEL временно исчезнет. Windows должна подключить карту через USBSTOR. Для возврата в FEL безопасно извлеките накопитель. Не соглашайтесь на форматирование.\r\n\r\nРежим предназначен для частного тестирования.","Start the experimental read-only USB disk?\r\n\r\nFEL will temporarily disappear. Windows should connect the card through USBSTOR. Safely eject the disk to return to FEL. Do not accept formatting prompts.\r\n\r\nThis mode is for private testing.")
  ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(prompt))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
  if ans!=6||generation!=g||dirty||last.state!="ready"||last.key!=key||operationActive(){return}
  serial,e:=msc.Serial();if e!=nil{mscLast.err=e;render();return}
  mscSerial=serial;mscKey=key;mscGeneration=g;mscLast=mscEvent{}
- mscActive=true;mscStarted=false;mscSent=false;mscWhen=time.Now()
+ mscActive=true;mscStarted=false;mscSent=false;mscSeen=false;mscWhen=time.Now()
  render();maybeStartMSC()
 }
 func maybeStartMSC(){
@@ -67,11 +68,11 @@ func runMSC(key,serial string)(out mscEvent){
   // Allow the BootROM status a short time to complete before the deliberate
   // USB disconnect; the terminal dispatch is never repeated.
   if e:=t.SetTimeout(2500);e!=nil{return false,e}
-  sent,e:=m.LaunchMassStorage(code,uint32(r.Capacity/512),serial)
+  sent,e:=m.LaunchMassStorage(code,uint32(r.Capacity/512),serial,r.HandoffRestore)
   out.sent=sent
   return sent,e
  })
- out.capacity=r.Capacity
+ out.capacity=r.Capacity;out.clock=r.HandoffClock;out.width=r.HandoffWidth
  if e!=nil{out.err=e;out.blocked=!out.sent;return}
  if !out.sent{out.err=fmt.Errorf("SD initialization failed: CMD%d status %d; USB storage not started",r.Command,r.Status)}
  return
@@ -93,16 +94,20 @@ func handleMSCEvents(){
  default:
  }
 }
+// The fallback is accepted only during our active handoff and only for the
+// unique disk verified by its SCSI product and USB parent ancestry.
+func mscMatches(key string)bool{return mscSent&&key!=""&&(key==mscSerial||key==winusb.MSCVerifiedKey)}
 func mscBody(r result)string{
  if mscActive{return tr("Проверяем SD-карту и загружаем временный USB-помощник в SRAM. Не отключайте кабель.","Checking SD and loading a temporary USB helper into SRAM. Do not disconnect the cable.")}
  if mscSent{
-  if r.state=="msc"&&r.key==mscSerial{
-   return fmt.Sprintf(tr("USBSTOR обнаружен. Ёмкость SD: %.2f ГБ. Проверьте диск в Управлении дисками.\r\nЗапись заблокирована в помощнике. Для выхода безопасно извлеките диск и выключите кубик.","USBSTOR detected. SD capacity: %.2f GB. Check the disk in Disk Management.\r\nWrites are blocked by the helper. To exit, safely eject the disk and power off the projector."),float64(mscLast.capacity)/1e9)
+  if r.state=="msc"&&mscMatches(r.key){
+   return fmt.Sprintf(tr("USBSTOR обнаружен. Ёмкость SD: %.2f ГБ. SD: %.1f МГц / %d бит.\r\nТолько чтение. Для возврата в FEL безопасно извлеките диск.","USBSTOR detected. SD capacity: %.2f GB. SD: %.1f MHz / %d-bit.\r\nRead only. Safely eject the disk to return to FEL."),float64(mscLast.capacity)/1e9,float64(mscLast.clock)/1e6,mscLast.width)
   }
-  if r.state=="msc"&&r.key!=mscSerial{return tr("Обнаружен другой тестовый накопитель. Не используйте его как текущий кубик.","A different test USB disk was detected. Do not treat it as the current projector.")}
-  if r.state=="msc_driver"&&r.key==mscSerial{return tr("USB-устройство обнаружено, ожидаем штатный драйвер USBSTOR. Не устанавливайте WinUSB для этого ID.","USB device detected; waiting for the standard USBSTOR driver. Do not install WinUSB for this ID.")}
+  if r.state=="msc"&&!mscMatches(r.key){return tr("Обнаружен другой тестовый накопитель. Не используйте его как текущий кубик.","A different test USB disk was detected. Do not treat it as the current projector.")}
+  if r.state=="msc_driver"&&mscMatches(r.key){return tr("USB-устройство обнаружено, ожидаем штатный драйвер USBSTOR. Не устанавливайте WinUSB для этого ID.","USB device detected; waiting for the standard USBSTOR driver. Do not install WinUSB for this ID.")}
   if r.state=="msc_multiple"{return tr("Обнаружено несколько тестовых накопителей. Отключите лишние.","Multiple test disks detected. Disconnect unrelated devices.")}
   if r.state=="ready"{return tr("Кубик снова в FEL. Можно выполнить новую попытку подключения.","Projector is back in FEL. You may attempt a new connection.")}
+  if mscSeen{return tr("Накопитель извлечён. Ожидаем FEL. Если Windows отключила USB-порт, переподключите кабель.","Disk ejected. Waiting for FEL. If Windows disabled the USB port, reconnect the cable.")}
   if time.Since(mscWhen)>25*time.Second{
    s:=tr("Накопитель пока не обнаружен. Проверьте Диспетчер устройств. Если его нет, отключите USB, выключите кубик и снова войдите в FEL. Автоповтора нет.","Disk not detected yet. Check Device Manager. If absent, disconnect USB, power off and re-enter FEL. No automatic retry.")
    if mscLast.err!=nil{s+="\r\n"+mscLast.err.Error()};return s
@@ -110,5 +115,5 @@ func mscBody(r result)string{
   return tr("Ожидаем появления нового USB-устройства 1209:0001. WinUSB для него не нужен.","Waiting for the new USB device 1209:0001. It does not need WinUSB.")
  }
  if mscLast.err!=nil{return tr("Ошибка: ","Error: ")+mscLast.err.Error()}
- return tr("Карта будет доступна Windows как USB-диск только для чтения. Тестовый режим Full Speed; содержимое SD не меняется.\r\nПосле работы безопасно извлеките диск, выключите кубик и вернитесь в FEL.","The card will be exposed to Windows as a read-only USB disk. Experimental Full Speed mode; SD contents are unchanged.\r\nWhen done, safely eject the disk, power off the projector and return to FEL.")
+ return tr("Карта будет доступна Windows как USB-диск только для чтения. USB High Speed (при поддержке); содержимое SD не меняется.\r\nПосле работы безопасно извлеките диск для возврата в FEL.","The card will be exposed to Windows as a read-only USB disk. USB High Speed (when supported); SD contents are unchanged.\r\nWhen done, safely eject the disk to return to FEL.")
 }

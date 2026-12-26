@@ -2,16 +2,18 @@
 #define CFT_SCSI_H
 #include <stdint.h>
 #include <stddef.h>
+#define CFT_BATCH 8u
 #define CFT_MAX_TRANSFER (16u*1024u*1024u)
 typedef struct {
     uint32_t blocks;
-    uint8_t sense, asc, ascq;
+    uint8_t sense, asc, ascq, eject;
     char serial[20]; /* CFT + 16 hex characters + NUL */
 } disk_t;
 typedef struct {
     int (*send)(const uint8_t *, uint32_t); /* bulk IN, including zero packet */
     int (*recv)(uint8_t *, uint32_t);       /* exact bulk OUT bytes */
-    int (*read)(uint32_t, uint8_t *);        /* single read-only SD block */
+    int (*read)(uint32_t, uint32_t, uint8_t *); /* contiguous read-only SD blocks */
+    unsigned packet;                     /* negotiated bulk max packet */
 } io_t;
 /* Returns 0 with CSW sent; -1 on a reset/transport failure; -2 invalid CBW,
  * requires BOT reset recovery. No block-write callback exists. */

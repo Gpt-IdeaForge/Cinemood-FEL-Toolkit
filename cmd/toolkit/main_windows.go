@@ -331,12 +331,12 @@ func render(){
    v.body=mscBody(r)
    if mscSent&&!ready&&r.state!="msc"&&r.state!="msc_driver"&&r.state!="msc_multiple"{
     v.status=tr("○  USB Mass Storage · ожидание","○  USB Mass Storage · waiting")
-    if !mscActive&&time.Since(mscWhen)>25*time.Second{v.status=tr("○  Накопитель не обнаружен","○  USB disk not detected")}
+    if mscSeen{v.status=tr("○  Ожидаем возврат в FEL","○  Waiting for FEL")}else if !mscActive&&time.Since(mscWhen)>25*time.Second{v.status=tr("○  Накопитель не обнаружен","○  USB disk not detected")}
     v.detail=""
    }
   }
   v.linkText="";v.linkURL="";v.adbAction=false
-  if page==5&&r.state=="msc"&&r.key==mscSerial{v.linkText=tr("Открыть Управление дисками ↗","Open Disk Management ↗");v.linkURL="disk-management"}
+  if page==5&&r.state=="msc"&&mscMatches(r.key){v.linkText=tr("Открыть Управление дисками ↗","Open Disk Management ↗");v.linkURL="disk-management"}
  }
  if advancePending{
   v.heading=tr("Проверяем соединение перед переходом…","Verifying the connection before continuing…")
@@ -422,8 +422,8 @@ func scan(blocked string)result{
  if len(inv.MSC)>1{return result{state:"msc_multiple"}}
  if len(inv.MSC)==1{
   d:=inv.MSC[0];state:="msc_driver"
-  if strings.EqualFold(d.Service,"USBSTOR")&&d.Problem==0&&(!d.StatusKnown||d.Started){state="msc"}
-  if len(inv.FEL)==0{return result{state:state,key:winusb.MSCSerial(d.Instance),detail:deviceDetail(inv.MSC),driver:d.Service}}
+  if d.MSCVerified||strings.EqualFold(d.Service,"USBSTOR")&&d.Problem==0&&(!d.StatusKnown||d.Started){state="msc"}
+  if len(inv.FEL)==0{return result{state:state,key:d.MSCKey,detail:deviceDetail(inv.MSC),driver:d.Service}}
  }
  if len(inv.FEL)==0{
   server,_:=adbserver.List()
@@ -512,6 +512,7 @@ func tick(){
   if r.generation!=generation{if powerKind!=""&&!powerStarted{powerKind="";powerStopping=false};if sdActive&&!sdStarted{sdActive=false};startScan(true);return}
   if r.state=="blocked"&&r.key==last.key{r=last}
   if r.state=="error"{lastError=r.key}else if r.state!="blocked"&&r.key!=lastError{lastError=""}
+  if r.state=="msc"&&mscMatches(r.key){mscSeen=true}
   last=r
   lastCompleted=time.Now()
   if dirty{dirty=false}
@@ -659,7 +660,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   }
   color:=rgb(30,46,61)
   if lp==controls["status"]{
-   if (last.state=="ready"||last.state=="msc"&&last.key==mscSerial)&&!dirty{color=rgb(0,119,89)}else if last.state=="error"||last.state=="openerror"||last.state=="driver"||last.state=="unsupported"||last.state=="unknown"||last.state=="adb_driver"||last.state=="adb_auth"||last.state=="adb_offline"||last.state=="adb_multiple"{color=rgb(161,82,0)}else{color=rgb(37,95,148)}
+   if (last.state=="ready"||last.state=="msc"&&mscMatches(last.key))&&!dirty{color=rgb(0,119,89)}else if last.state=="error"||last.state=="openerror"||last.state=="driver"||last.state=="unsupported"||last.state=="unknown"||last.state=="adb_driver"||last.state=="adb_auth"||last.state=="adb_offline"||last.state=="adb_multiple"{color=rgb(161,82,0)}else{color=rgb(37,95,148)}
   }
   if lp==controls["version"]{color=rgb(88,105,120)}
   setTextColor.Call(wp,color)

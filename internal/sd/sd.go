@@ -36,6 +36,8 @@ type Result struct{
  Speeds []Speed
  ExtraFailure *ExtraFailure
  SpeedMismatch bool
+ HandoffRestore [7]uint32 // Original CCU/GPIO state, passed only to SRAM gadget.
+ HandoffClock, HandoffWidth uint32
 }
 func parse(b []byte)(Result,error){
  var r Result
@@ -70,7 +72,7 @@ var fields=[]field{
  {0x01c20090,0xffffffff,0x8002000e},
 }
 func Probe(b Bus)(Result,error){return probeCard(b,nil)}
-// Handoff leaves the verified card selected at a conservative 1-bit clock
+// Handoff leaves the verified card selected at its fastest verified default-speed clock
 // only after the terminal execution command was dispatched.
 func Handoff(b Bus,launch func(Result)(bool,error))(Result,error){
  if launch==nil{return Result{},fmt.Errorf("missing USB storage launcher")}
@@ -140,16 +142,31 @@ func probeCard(b Bus,launch func(Result)(bool,error))(r Result,err error){
    return nil
   }
  if launch!=nil{
-  // Use 12 MHz in default 1-bit mode when card supports it. No ACMD6.
+  r.HandoffClock,r.HandoffWidth=400000,1
+  r.HandoffRestore=old
   if r.TransferHz()>=12000000{
-   if e=changeClock(12000000);e!=nil{return r,e}
-   // Verify the exact clock/bus mode the USB gadget will inherit.
    extra,ok:=b.(extraBus);if !ok{return r,fmt.Errorf("readback helper unavailable")}
    detail,e:=base64.StdEncoding.DecodeString(detailCode);if e!=nil{return r,e}
-   check,_,e:=extra.RunSDExtra(detail,1,r.RCA&0xffff0000,0,512);if e!=nil{return r,e}
-   x,e:=parseExtra(check);if e!=nil{return r,e}
-   if x.status!=0||x.blocks!=1||x.lastBytes!=512{return r,fmt.Errorf("12 MHz SD readback failed (CMD%d status %d)",x.command,x.status)}
+   rca:=r.RCA&0xffff0000
+   // Read SCR before switching to four bits. No SD data is written.
+   data,_,e:=extra.RunSDExtra(detail,0,rca,0,0);if e!=nil{return r,e}
+   x,e:=parseExtra(data);if e!=nil{return r,e}
+   if x.status!=0||x.valid!=7{return r,fmt.Errorf("SD register read failed (CMD%d status %d)",x.command,x.status)}
+   if x.scr[1]&4!=0{
+    data,_,e=extra.RunSDExtra(detail,2,rca,0,0);if e!=nil{return r,e}
+    x,e=parseExtra(data);if e!=nil{return r,e}
+    if x.status!=0||x.valid!=8{return r,fmt.Errorf("SD bus width switch failed (CMD%d status %d)",x.command,x.status)}
+    r.HandoffWidth=4
+   }
+   hz:=uint32(12000000)
+   if r.TransferHz()>=24000000{hz=24000000}
+   if e=changeClock(hz);e!=nil{return r,e}
+   // Verify the exact clock/bus mode the USB gadget will inherit.
+   check,_,e:=extra.RunSDExtra(detail,1,rca,0,512);if e!=nil{return r,e}
+   x,e=parseExtra(check);if e!=nil{return r,e}
+   if x.status!=0||x.blocks!=1||x.lastBytes!=512{return r,fmt.Errorf("%d Hz SD readback failed (CMD%d status %d)",hz,x.command,x.status)}
    if _,e=firstSectorCRC(&r,0,x.first[:]);e!=nil{return r,e}
+   r.HandoffClock=hz
   }
   handed,e=launch(r)
   return r,e
