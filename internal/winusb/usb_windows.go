@@ -167,17 +167,23 @@ func paths(d Device)([]string,error){
 type interfaceDescriptor struct{ Length,Type,Number,Alternate,Endpoints,Class,Subclass,Protocol,Index byte }
 type pipeInfo struct{ Kind uint32; ID uint8; _ uint8; MaxPacket uint16; Interval uint8; _ [3]byte }
 type Transport struct{ file syscall.Handle; h uintptr; in,out byte }
-func Open(d Device)(*Transport,error){
+func Open(d Device)(*Transport,error){return openDevice(d,false)}
+// OpenADB checks the actual interface descriptor before opening an ADB session;
+// a generic Android setup class or a fastboot interface must never receive ADB messages.
+func OpenADB(d Device)(*Transport,error){d.GUIDs=append(append([]string{},d.GUIDs...),ADBGUID);return openDevice(d,true)}
+func openDevice(d Device, adb bool)(*Transport,error){
  if !strings.EqualFold(d.Service,"WinUSB"){return nil,fmt.Errorf("WinUSB driver not active")}
  ps,e:=paths(d);if e!=nil{return nil,e}
  var last error
  for _,p:=range ps{
-  t,e:=openPath(p);if e==nil{return t,nil};last=e
+  t,e:=openPath(p,adb);if e==nil{return t,nil};last=e
  }
  return nil,last
 }
-func openPath(path string)(*Transport,error){
- f,e:=syscall.CreateFile(w(path),0xc0000000,3,nil,3,0x40000000,0)
+func openPath(path string,adb bool)(*Transport,error){
+ share:=uint32(3)
+ if adb{share=0} // do not share the ADB wire session with another host
+ f,e:=syscall.CreateFile(w(path),0xc0000000,share,nil,3,0x40000000,0)
  if e!=nil{return nil,fmt.Errorf("CreateFile: %w",e)}
  t:=&Transport{file:f}
  r,_,e:=initialize.Call(uintptr(f),uintptr(unsafe.Pointer(&t.h)))
@@ -185,6 +191,7 @@ func openPath(path string)(*Transport,error){
  var d interfaceDescriptor
  r,_,e=queryInterface.Call(t.h,0,uintptr(unsafe.Pointer(&d)))
  if r==0{t.Close();return nil,fmt.Errorf("WinUsb_QueryInterfaceSettings: %w",e)}
+ if adb&&(d.Class!=0xff||d.Subclass!=0x42||d.Protocol!=1){t.Close();return nil,fmt.Errorf("USB interface is not ADB (FF/42/01)")}
  for i:=byte(0);i<d.Endpoints;i++{
   var p pipeInfo
   r,_,e=queryPipe.Call(t.h,0,uintptr(i),uintptr(unsafe.Pointer(&p)))
@@ -199,9 +206,15 @@ func openPath(path string)(*Transport,error){
  }
  if t.in==0||t.out==0{t.Close();return nil,fmt.Errorf("missing bulk endpoints")}
  timeout:=uint32(1500)
+ if adb{timeout=20000}
  for _,p:=range []byte{t.in,t.out}{
   r,_,e=setPolicy.Call(t.h,uintptr(p),3,4,uintptr(unsafe.Pointer(&timeout)))
   if r==0{t.Close();return nil,fmt.Errorf("WinUsb_SetPipePolicy: %w",e)}
+ }
+ if adb{
+  terminate:=uint8(1)
+  r,_,e=setPolicy.Call(t.h,uintptr(t.out),1,1,uintptr(unsafe.Pointer(&terminate))) // SHORT_PACKET_TERMINATE
+  if r==0{t.Close();return nil,fmt.Errorf("WinUsb_SetPipePolicy SHORT_PACKET_TERMINATE: %w",e)}
  }
  return t,nil
 }

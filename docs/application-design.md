@@ -13,7 +13,7 @@ Status: connection-screen preview implemented; physical testing pending. / Ст�
 | Persistent device status on both screens; recover gracefully from disconnect/reconnect. | Статус устройства на обоих экранах, корректная обработка отключения и подключения. |
 | IdeaForge identity in the footer; clearly labeled acknowledgement of ChatGPT assistance, without implying endorsement or a brand partnership. | Логотип IdeaForge внизу; отдельное нейтральное указание на помощь ChatGPT, без впечатления официального партнёрства или одобрения. |
 
-Use of an OpenAI/ChatGPT logo, rather than a text acknowledgement, is subject to the applicable [brand guidelines](https://openai.com/brand/) and permissions. / Использование логотипа вместо текстового упоминания — только с учётом правил бренда и необходимых разрешений.
+User-supplied footer artwork links to the IdeaForge profile and ChatGPT website. The application is independent and does not imply endorsement. / Предоставленные пользователем логотипы внизу ведут на профиль IdeaForge и сайт ChatGPT. Приложение независимое и не подразумевает официального одобрения.
 
 Language and toolkit: **Go + native Win32 / WinUSB**. The first screen presents the status at the top and contextual guidance below, with clickable links, an En / Ru toggle and Next as the only main action. / Первый экран показывает статус сверху, рекомендации ниже, кликабельные ссылки, переключатель En / Ru и единственную основную кнопку «Далее». The initial version implements FEL VERSION directly; no separate utilities or runtime are needed. / Язык и стек: **Go + Win32 / WinUSB**. Первая версия реализует FEL VERSION напрямую, без отдельных утилит или среды выполнения.
 
@@ -33,7 +33,7 @@ Continuously detect device changes, without automatically rebooting or installin
 
 **Next / Далее** is disabled unless the selected FEL session responds to a supported chip identification request. No card needs to be present to reach this state; storage operations must separately verify card readiness.
 
-**Preview scope:** USB-level ADB detection and optional authorized Cubic reboot via an existing local ADB server; native ADB transport is planned. Multiple FEL devices must be disconnected until a selector is added. A33 detection does not verify the CINEMOOD board. / **Ограничения preview:** определяется USB-интерфейс ADB; доступна перезагрузка подтверждённого Cubic через уже запущенный локальный ADB-сервер; собственный транспорт ADB запланирован. При нескольких FEL-устройствах пока нужно отключить лишние. Проверка A33 не подтверждает модель платы CINEMOOD.
+**Preview scope:** USB-level ADB detection and user-confirmed, authorized Cubic reboot via either native WinUSB ADB or an existing local ADB server. Multiple FEL devices must be disconnected until a selector is added. A33 detection does not verify the CINEMOOD board. / **Ограничения preview:** определяется USB-интерфейс ADB; доступна перезагрузка авторизованного Cubic после подтверждения пользователя через собственный WinUSB-транспорт ADB или уже запущенный локальный ADB-сервер. При нескольких FEL-устройствах пока нужно отключить лишние. Проверка A33 не подтверждает модель платы CINEMOOD.
 
 ## Screen 2 — Operations / Экран 2 — Операции
 

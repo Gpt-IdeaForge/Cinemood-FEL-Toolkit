@@ -4,7 +4,7 @@
 
 An independent diagnostic and recovery tool for CINEMOOD IVI projectors with an Allwinner A33 and internal microSD storage.
 
-**Status: v0.1.2 preview.** The first wizard screen is implemented: USB detection, WinUSB verification and FEL version query. Operation on physical hardware still requires testing. SD image backup and restoration and USB Mass Storage are not available yet. ADB FEL entry is available when an already-running local ADB server identifies exactly one authorized Cubic.
+**Status: v0.1.3 preview.** The first wizard screen is implemented: USB detection, WinUSB verification and FEL version query. Operation on physical hardware still requires testing. SD image backup and restoration and USB Mass Storage are not available yet. ADB FEL entry is implemented directly through WinUSB or an already-running local ADB server. The command is sent only after user confirmation, Cubic model verification and authorization.
 
 ## 1. What is FEL?
 
@@ -80,10 +80,10 @@ Do not replace ADB, hub, keyboard or card reader drivers. Do not disable driver-
 ## 5. First launch
 
 - Download the versioned Windows x64 EXE from [Releases](https://github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/releases). A SHA-256 checksum is published alongside it.
-- Run `Cinemood-FEL-Toolkit-v0.1.2-x64.exe` directly, without extraction. Go, .NET, Python, libusb, sunxi-fel and ADB are not required for FEL. The EXE is currently unsigned.
+- Run `Cinemood-FEL-Toolkit-v0.1.3-x64.exe` directly, without extraction. Go, .NET, Python, libusb, sunxi-fel and ADB are not required for FEL. The EXE is currently unsigned.
 - The first screen automatically checks USB; the En / Ru switch changes language without restarting. The status appears at the top, with relevant recommendations below. Guide and Zadig links are clickable, with no manual check button.
 - Possible states: device not connected; ADB connected, without a working driver, authorization required or offline; unidentified USB device with a problem; FEL without WinUSB; FEL with driver but no response; multiple FEL devices; unsupported processor; verified A33 FEL. USB identification does not confirm the projector model. For an unidentified device, check the hardware IDs; do not install WinUSB on arbitrary devices.
-- If FEL responds, the application displays USB ID, driver, SoC, protocol version and scratchpad. Next is enabled only after successful A33 verification. If an already-running local ADB server identifies exactly one authorized Cubic, the Reboot projector into FEL link is available with confirmation. Without a server, physical-button or manual ADB entry instructions are available; the application does not start ADB or read authorization keys.
+- If FEL responds, the application displays USB ID, driver, SoC, protocol version and scratchpad. Next is enabled only after successful A33 verification. When ADB is connected, the Reboot into FEL button is shown. The application uses an already-authorized local ADB server or its own USB ADB transport with a working WinUSB driver. With a direct connection, Android may request authorization of a new key: approve it on the projector. The Toolkit key is created only when authorization is requested and stored in the user's Cinemood-FEL-Toolkit configuration directory; adb.exe keys are not read. No command is sent to unverified devices, and the button is disabled for ambiguous targets or inaccessible ADB. The IdeaForge and ChatGPT logos open their respective websites.
 - The second screen currently confirms the connection. There are no real SD-card operations. The version query does not read or write memory or the SD card.
 
 If verification fails, close other FEL tools and check the driver, cable and USB port. Once a WinUSB open error is resolved, verification continues automatically. After a transaction error, the application does not repeat the FEL command until reconnection; USB status continues to update automatically.
@@ -104,7 +104,7 @@ These commands target Windows x64. Protocol tests use simulated USB, so they do 
 
 ## 7. What's next
 
-- Native USB ADB transport without a local ADB server, power-off and ordinary reboot commands.
+- Power-off and ordinary reboot commands, further verification of the built-in ADB transport.
 - SD image reading and backup, guarded restoration, USB Mass Storage.
 - Card and battery diagnostics.
 

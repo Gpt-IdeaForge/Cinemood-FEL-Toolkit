@@ -10,7 +10,7 @@ import (
 func TestConnectionRecommendations(t *testing.T) {
  defer func(){english=false}()
  cases:=[]result{
-  {state:"none"},{state:"adb"},{state:"adb_verified"},{state:"adb_driver"},{state:"adb_auth"},{state:"adb_offline"},{state:"unknown"},{state:"transition"},{state:"driver",driver:"—"},
+  {state:"none"},{state:"adb"},{state:"adb",nativeADB:true},{state:"adb_verified"},{state:"adb_driver"},{state:"adb_auth"},{state:"adb_offline"},{state:"adb_multiple"},{state:"adb_connecting"},{state:"unknown"},{state:"transition"},{state:"driver",driver:"—"},
   {state:"openerror",detail:"CreateFile: access denied"},
   {state:"error",detail:"FEL acknowledgement"},
   {state:"multiple"},{state:"scanerror",detail:"USB error"},
@@ -34,11 +34,13 @@ func TestConnectionRecommendations(t *testing.T) {
    !strings.Contains(ru.body,"1F3A:EFE8")||!strings.Contains(en.body,"1F3A:EFE8")){
    t.Fatal("missing driver safety guidance")
   }
-  if ru.adbAction!=(r.state=="adb_verified"){t.Fatalf("incorrect ADB action for %q",r.state)}
+  show:=r.state=="adb_verified"||r.state=="adb"||r.state=="adb_auth"||r.state=="adb_offline"||r.state=="adb_multiple"
+  if ru.adbAction!=show||ru.adbEnabled!=(r.state=="adb_verified"||r.nativeADB)||ru.adbEnabled!=en.adbEnabled{t.Fatalf("incorrect ADB action for %q",r.state)}
+  if ru.adbAction&&(strings.Contains(ru.body,"adb reboot efex")||strings.Contains(en.body,"adb reboot efex")){t.Fatal("manual command in actionable ADB state")}
   if r.state=="error"&&(!strings.Contains(ru.body,"Переподключите")||!strings.Contains(en.body,"Reconnect")){
    t.Fatal("missing reconnection advice")
   }
  }
 }
 
-func TestEmbeddedLogo(t *testing.T){loadLogo();if logoWidth!=96||logoHeight!=96||len(logoPixels)!=96*96*4{t.Fatalf("invalid embedded logo: %dx%d",logoWidth,logoHeight)}}
+func TestEmbeddedLogos(t *testing.T){loadLogo();if ideaLogo.width!=96||ideaLogo.height!=96||len(ideaLogo.pixels)!=96*96*4{t.Fatal("invalid IdeaForge logo")};if chatLogo.width!=38||chatLogo.height!=38||len(chatLogo.pixels)!=38*38*4{t.Fatal("invalid ChatGPT logo")}}
