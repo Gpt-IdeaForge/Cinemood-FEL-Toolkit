@@ -1,0 +1,72 @@
+# Application design / Концепция приложения
+
+Status: product requirements, not implemented. / Статус: требования к продукту, реализация ещё не начата.
+
+## Product goals / Цели
+
+| English | Русский |
+|---|---|
+| Portable Windows x64 executable; no separate runtime or console utilities for ordinary use. | Портативный EXE для Windows x64; при обычном использовании не нужны отдельные среды выполнения и консольные утилиты. |
+| Windows USB driver setup is a separate prerequisite; show a guide when missing. ADB support is optional for entry into FEL. | USB-драйвер Windows — отдельный подготовительный шаг; при отсутствии показывать инструкцию. ADB — дополнительный способ входа в FEL. |
+| Two-screen wizard: connection, then operations. | Мастер из двух экранов: подключение, затем операции. |
+| English/Russian switch in top-right, without restart; apply it to messages and instructions as well. | Переключатель EN/RU справа вверху, без перезапуска, включая сообщения и инструкции. |
+| Persistent device status on both screens; recover gracefully from disconnect/reconnect. | Статус устройства на обоих экранах, корректная обработка отключения и подключения. |
+| IdeaForge identity in the footer; clearly labeled acknowledgement of ChatGPT assistance, without implying endorsement or a brand partnership. | Логотип IdeaForge внизу; отдельное нейтральное указание на помощь ChatGPT, без впечатления официального партнёрства или одобрения. |
+
+Use of an OpenAI/ChatGPT logo, rather than a text acknowledgement, is subject to the applicable [brand guidelines](https://openai.com/brand/) and permissions. / Использование логотипа вместо текстового упоминания — только с учётом правил бренда и необходимых разрешений.
+
+Language and toolkit: **not selected**. The design is independent of the GUI stack. / Язык программирования и GUI-фреймворк **ещё не выбраны**.
+
+## Screen 1 — Connection / Экран 1 — Подключение
+
+Continuously detect device changes, without automatically rebooting or installing drivers. / Автоматически отслеживать изменения USB-устройств, не перезагружая кубик и не устанавливая драйвер без команды пользователя.
+
+| Detected state / Состояние | Contextual actions and hints / Действия и рекомендации |
+|---|---|
+| Not connected / Не подключено | Connect USB, check cable, show physical FEL entry steps. / Подключить USB, проверить кабель, показать вход в FEL кнопками. |
+| ADB unauthorized/offline / ADB без авторизации или offline | Explain authorization/connectivity; never bypass authorization. / Показать рекомендации по авторизации и подключению, не обходить проверку. |
+| Authorized CINEMOOD ADB / Авторизованный ADB | Power off (if supported), reboot, reboot to FEL (`efex`, verified on PC_USER). / Выключить (если поддерживается), перезагрузить, перейти в FEL. |
+| FEL USB ID detected, driver missing or access blocked / FEL обнаружен, драйвер отсутствует или нет доступа | Show driver status, Windows hardware ID, open driver guide and recheck. / Показать статус драйвера и USB ID, открыть инструкцию, повторить проверку. |
+| FEL responsive, unsupported chip / FEL отвечает, но процессор не поддерживается | Display chip and explain incompatibility. Do not dispatch board-specific commands. / Показать процессор, объяснить несовместимость, не отправлять команды к плате. |
+| Verified A33 FEL session / FEL A33 проверен | Show processor, USB identity and status; enable **Next / Далее**. Explicitly confirm CINEMOOD board support before using a board-specific payload. / Показать процессор, USB ID и статус; открыть «Далее». Перед загрузкой кода для конкретной платы убедиться в её совместимости. |
+| Multiple devices / Несколько устройств | Require explicit target selection. Do not act on an ambiguous target. / Потребовать выбор устройства. Не выполнять операции при неоднозначной цели. |
+
+**Next / Далее** is disabled unless the selected FEL session responds to a supported chip identification request. No card needs to be present to reach this state; storage operations must separately verify card readiness.
+
+## Screen 2 — Operations / Экран 2 — Операции
+
+Keep the connection status, selected device, processor, and storage readiness visible. Show the real current mode (FEL or a verified temporary helper/USB Mass Storage); do not retain a stale FEL indicator after a mode change.
+
+Сохранять панель подключения, выбранного устройства, процессора и доступности памяти. Показывать реальный текущий режим (FEL либо проверенный временный помощник/USB Mass Storage), а не устаревший индикатор FEL.
+
+Planned actions / Запланированные действия:
+
+- **Save image / Сохранить образ** — raw IMG/IMA backup; progress, speed, bytes transferred, errors, estimated remaining time, optional verification/hash.
+- **Restore image / Восстановить образ** — IMG/IMA, later streamed IMZ support; capacity validation and deliberate destructive-operation confirmation.
+- **Connect as USB disk / Подключить как USB-диск** — export the identified internal SD in read-only mode first; writable export must be explicitly requested and guarded.
+- **Card diagnostics / Диагностика карты** — identification, capacity, read-only sector test and error details.
+- **Battery diagnostics / Диагностика аккумуляторов** — voltage, current, estimated state of charge with validity indicator.
+- **Reboot / Перезагрузить**, **Power off / Выключить**, **Back / Назад** — only when the current mode permits a verified operation.
+
+Keep progress status and diagnostics visible during work; prevent simultaneous conflicting operations. Never indicate success for an incomplete transfer. Support cancellation at safe boundaries; explain that interrupted restore may leave the card unbootable. / Показывать реальный прогресс и ошибки, блокировать конфликтующие операции, обеспечивать безопасную отмену, предупреждать о незагрузочной карте при прерванном восстановлении.
+
+## Backend and safety / Серверная часть и безопасность
+
+- The initial transport is FEL (USB BootROM). A board-specific RAM payload, after verification on real hardware, may provide efficient storage access via a second USB identity. FEL alone is not a storage protocol.
+- Начальный транспорт — FEL (USB BootROM). Проверенный на реальном железе код в RAM может предоставить быстрый доступ к карте через другой USB-режим. FEL сам по себе не является дисковым протоколом.
+- Establish read-only end-to-end backup on a spare card first. Verify exact capacity, stable target identity, expected data and hashes; do not identify a disk by drive letter alone.
+- Сначала проверить полное чтение запасной карты. Сверять объём, устойчивую идентификацию устройства, данные и контрольные суммы; не определять целевой диск только по букве.
+- Restoration and writable mass storage remain disabled until separately tested. Require a verified target, matching capacity, exclusive access, dismount/lock as appropriate, explicit confirmation and a documented error policy. Never automatically format, initialize, erase, or write to a generic Windows disk.
+- Восстановление и доступ на запись остаются недоступны до отдельных испытаний. Требуются проверка цели, объёма, эксклюзивный доступ, размонтирование/блокировка при необходимости, явное подтверждение и понятная политика ошибок. Никакого автоматического форматирования или записи на произвольный диск Windows.
+- No proprietary firmware images, personal dumps, serial numbers, or user logs are bundled. Third-party components retain their upstream licensing and notices. / Не включать проприетарные прошивки, личные дампы, серийные номера и логи. Соблюдать лицензии сторонних компонентов.
+
+## Milestones / Этапы
+
+- [x] Three FEL entry methods tested on the target CINEMOOD IVI / Три метода входа проверены.
+- [x] Windows preparation guide / Инструкция для Windows.
+- [ ] Select language/toolkit, implement native connection wizard and automated tests / Выбрать стек, реализовать мастер подключения и тесты.
+- [ ] Verify read-only single-sector access with a good SD card / Проверить посекторное чтение исправной карты.
+- [ ] Verify RAM-only boot and read-only USB storage on target hardware / Проверить загрузку из RAM и подключение диска только для чтения.
+- [ ] Full backup, verification and error handling / Полное резервное копирование, верификация и обработка ошибок.
+- [ ] Guarded restore using a disposable test card / Восстановление с защитными проверками на тестовой карте.
+- [ ] Portable Windows release with bilingual GUI / Портативный релиз Windows с двуязычным интерфейсом.
