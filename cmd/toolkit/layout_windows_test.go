@@ -77,9 +77,9 @@ func TestNativeDialogFontLayout(t *testing.T){
 func TestSeparateToolScreens(t *testing.T){
  for _,dpi:=range []int{96,120,144,192,240,288}{
   for _,size:=range [][2]int{{650,470},{740,500},{950,700}}{
-   for _,tool:=range []int{2,3,4}{
+   for _,tool:=range []int{2,3,4,5}{
     h:=func(n int)int{return units(n,dpi)}
-    s:=layoutSpec{width:h(size[0]),height:h(size[1]),dpi:dpi,statusHeight:h(20),detailHeight:h(32),titleHeight:h(18),bodyHeight:h(64),operations:true,tool:tool,log:tool!=2}
+    s:=layoutSpec{width:h(size[0]),height:h(size[1]),dpi:dpi,statusHeight:h(20),detailHeight:h(32),titleHeight:h(18),bodyHeight:h(64),operations:true,tool:tool,log:tool==3||tool==4}
     checkLayout(t,s)
     plan:=makeLayout(s)
     if tool==4{if _,ok:=plan["powerlog"];ok{t.Fatal("power journal on SD screen")};if plan["sdlog"].h<h(64){t.Fatal("SD journal too short")}}

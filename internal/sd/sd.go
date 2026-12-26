@@ -69,7 +69,14 @@ var fields=[]field{
  {0x01c202c0,gateBit,gateBit},
  {0x01c20090,0xffffffff,0x8002000e},
 }
-func Probe(b Bus)(r Result,err error){
+func Probe(b Bus)(Result,error){return probe(b,nil)}
+// Handoff leaves the verified card selected at a conservative 1-bit clock
+// only after the terminal execution command was dispatched.
+func Handoff(b Bus,launch func(Result)(bool,error))(Result,error){
+ if launch==nil{return Result{},fmt.Errorf("missing USB storage launcher")}
+ return probe(b,launch)
+}
+func probe(b Bus,launch func(Result)(bool,error))(r Result,err error){
  code,e:=base64.StdEncoding.DecodeString(probe);if e!=nil{return r,e}
  var old [7]uint32
  for i,f:=range fields{old[i],e=b.Read32(f.addr);if e!=nil{return r,e}}
@@ -78,9 +85,9 @@ func Probe(b Bus)(r Result,err error){
  }
  // Restore the exact previous register values. A poisoned FEL session
  // refuses further transfers, including these restores.
- changed:=false
+ changed,handed:=false,false
  defer func(){
-  if !changed{return}
+  if !changed||handed{return}
   for _,i:=range []int{5,6,4,0,1,2,3}{
    if x:=b.Write32(fields[i].addr,old[i]);x!=nil{err=fmt.Errorf("MMC2 restore: %w (previous result: %v)",x,err);return}
    got,x:=b.Read32(fields[i].addr)
@@ -118,8 +125,7 @@ func Probe(b Bus)(r Result,err error){
  time.Sleep(250*time.Millisecond)
  data,e:=b.RunSDProbe(code);if e!=nil{return r,e}
  r,e=parse(data);if e!=nil||r.Status!=0{return r,e}
- if extra,ok:=b.(extraBus);ok{
-  changeClock:=func(hz uint32)error{
+ changeClock:=func(hz uint32)error{
    var value uint32
    switch hz{case 12000000:value=0x80000001;case 24000000:value=0x80000000;default:return fmt.Errorf("unsupported test clock")}
    if e:=wr(4,0);e!=nil{return e}
@@ -133,7 +139,21 @@ func Probe(b Bus)(r Result,err error){
    if got&0x300ff!=0x10000{return fmt.Errorf("MMC2 clock update failed")}
    return nil
   }
-  e=extend(&r,extra,changeClock)
+ if launch!=nil{
+  // Use 12 MHz in default 1-bit mode when card supports it. No ACMD6.
+  if r.TransferHz()>=12000000{
+   if e=changeClock(12000000);e!=nil{return r,e}
+   // Verify the exact clock/bus mode the USB gadget will inherit.
+   extra,ok:=b.(extraBus);if !ok{return r,fmt.Errorf("readback helper unavailable")}
+   detail,e:=base64.StdEncoding.DecodeString(detailCode);if e!=nil{return r,e}
+   check,_,e:=extra.RunSDExtra(detail,1,r.RCA&0xffff0000,0,512);if e!=nil{return r,e}
+   x,e:=parseExtra(check);if e!=nil{return r,e}
+   if x.status!=0||x.blocks!=1||x.lastBytes!=512{return r,fmt.Errorf("12 MHz SD readback failed (CMD%d status %d)",x.command,x.status)}
+   if _,e=firstSectorCRC(&r,0,x.first[:]);e!=nil{return r,e}
+  }
+  handed,e=launch(r)
+  return r,e
  }
+ if extra,ok:=b.(extraBus);ok{e=extend(&r,extra,changeClock)}
  return r,e
 }

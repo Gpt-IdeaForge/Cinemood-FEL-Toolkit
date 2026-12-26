@@ -17,3 +17,11 @@ func TestClassify(t *testing.T){
   {"not USB",usbEvidence{instance:"PCI\\VEN_1234&DEV_5678\\X",problem:28,name:"ADB"},""},
  }{t.Run(c.name,func(t *testing.T){if got:=classify(c.e);got!=c.expect{t.Errorf("got %q want %q",got,c.expect)}})}
 }
+
+func TestMassStorageTestIdentity(t *testing.T){
+ good:="USB\\VID_1209&PID_0001\\CFT0123456789ABCDEF"
+ if MSCSerial(good)!="CFT0123456789ABCDEF"||classify(usbEvidence{instance:good})!="msc"{t.Fatal("CFT USB disk not detected")}
+ for _,bad:=range []string{"USB\\VID_1209&PID_0001\\OTHER","USB\\VID_1209&PID_0001\\CFT0123456789ABCDEG","USB\\VID_1209&PID_0002\\CFT0123456789ABCDEF"}{
+  if MSCSerial(bad)!=""||classify(usbEvidence{instance:bad})=="msc"{t.Fatal("unrelated device classified as CFT disk")}
+ }
+}

@@ -133,6 +133,11 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   put("monitor",m,y,bw,u(32));put("sd",m+bw+gap,y,content-bw-gap,u(32))
   y+=u(32)+gap
   put("poweroff",m,y,bw,u(32));put("restart",m+bw+gap,y,content-bw-gap,u(32))
+  y+=u(32)+gap
+  put("msc",m,y,content,u(32))
+  y+=u(32)+u(12)
+ }else if s.tool==5{
+  bw:=min(content/2,u(218));put("runmsc",m,y,bw,u(32));put("readonly",m+bw+gap,y,content-bw-gap,u(32))
   y+=u(32)+u(12)
  }else if s.tool==3||s.tool==4{
   name:="monitor";if s.tool==4{name="runsd"}

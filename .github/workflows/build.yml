@@ -13,7 +13,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test SCSI BOT read-only rules
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/msc/scsi.c firmware/msc/test_scsi.c -o /tmp/test-msc
+          /tmp/test-msc
+      - name: Build ARM SRAM USB gadget
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi
+          bash firmware/msc/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msc-native-payload
+          path: internal/msc/payload.b64
+          if-no-files-found: error
   build:
+    needs: native
     runs-on: windows-latest
     env:
       CGO_ENABLED: "0"
@@ -22,6 +41,10 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: msc-native-payload
+          path: internal/msc
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod

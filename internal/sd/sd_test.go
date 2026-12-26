@@ -45,3 +45,14 @@ func TestActiveControllerRejected(t *testing.T){
  b:=&fakeBus{regs:map[uint32]uint32{fields[4].addr:gateBit}}
  if _,e:=Probe(b);e==nil||b.writes!=0||b.ran{t.Fatal("active controller modified")}
 }
+
+func TestMassStorageHandoffRestoreOnlyBeforeDispatch(t *testing.T){
+ for _,sent:=range []bool{false,true}{
+  b:=&fakeBus{regs:map[uint32]uint32{fields[0].addr:0x77777777,fields[1].addr:0x77777777}}
+  called:=false
+  _,e:=Handoff(b,func(r Result)(bool,error){called=true;if len(r.Sectors)!=3||r.Capacity==0{t.Fatal("card not verified")};return sent,nil})
+  if e!=nil||!called{t.Fatalf("handoff: %v",e)}
+  if sent&&(b.regs[fields[4].addr]&gateBit==0||b.regs[fields[6].addr]==0){t.Fatal("SD clock restored after terminal launch")}
+  if !sent&&(b.regs[fields[4].addr]&gateBit!=0||b.regs[fields[6].addr]!=0){t.Fatal("SD clock not restored before dispatch")}
+ }
+}

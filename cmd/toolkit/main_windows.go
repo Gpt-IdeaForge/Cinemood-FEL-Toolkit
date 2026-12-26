@@ -20,7 +20,7 @@ var appVersion=buildinfo.Version
 var windowTitle="Cinemood FEL Toolkit v"+appVersion
 const (
  wmDestroy=2;wmClose=0x10;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorEdit=0x133;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
- idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114
+ idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idMSC=115;idRunMSC=116;idReadOnly=117
 )
 var(
  user=syscall.NewLazyDLL("user32.dll")
@@ -149,6 +149,11 @@ func initUI(){
  button("restart",idRestart,0,0,1,1)
  button("sd",idSD,0,0,1,1)
  button("runsd",idRunSD,0,0,1,1)
+ button("msc",idMSC,0,0,1,1)
+ button("runmsc",idRunMSC,0,0,1,1)
+ add("readonly","BUTTON",0x00000003,idReadOnly,0,0,1,1,font)
+ send.Call(controls["readonly"],0x00f1,1,0) // BM_SETCHECK, checked forever
+ enabled("readonly",false)
  label("body",0,0,1,1,font)
  add("bodyScroll","EDIT",0x00a10844,0,0,0,1,1,font)
  add("powerlog","EDIT",0x00a10844,0,0,0,1,1,font)
@@ -240,6 +245,14 @@ func viewFor(r result) connectionView {
   v.linkText=tr("Открыть Диспетчер устройств  ↗","Open Device Manager  ↗")
   v.linkURL="device-manager"
   v.body=tr("Windows обнаружила USB-устройство с проблемой драйвера или связи.\r\nЭто может быть не кубик. Проверьте ИД оборудования.\r\nWinUSB для FEL устанавливайте ТОЛЬКО для 1F3A:EFE8.\r\nЕсли ИД отличается, проверьте кабель и войдите в FEL кнопками.","Windows detected a USB device with a driver or connection problem.\r\nIt may not be the projector. Check its hardware IDs.\r\nInstall FEL WinUSB ONLY for 1F3A:EFE8.\r\nIf the ID differs, check the cable and enter FEL with buttons.")
+ case "msc","msc_driver","msc_multiple","msc_wait":
+  v.status=tr("○  USB Mass Storage · ожидание","○  USB Mass Storage · waiting")
+  v.detail=r.detail
+  if r.state=="msc"{v.status=tr("●  USB Mass Storage · только чтение","●  USB Mass Storage · read only")}
+  if r.state=="msc_driver"{v.status=tr("○  USB Mass Storage · драйвер не готов","○  USB Mass Storage · driver not ready")}
+  if r.state=="msc_multiple"{v.status=tr("○  Несколько тестовых USB-накопителей","○  Multiple test USB storage devices")}
+  v.heading=tr("Тестовый USB-накопитель","Experimental USB disk")
+  v.body=tr("Для выхода безопасно извлеките накопитель в Windows, затем выключите кубик и снова войдите в FEL. Не форматируйте диск.","To exit, safely eject the disk in Windows, then power off and enter FEL again. Do not format the disk.")
  case "transition":
   v.status=tr("○  Перезагрузка · ожидаем FEL","○  Rebooting · waiting for FEL")
   v.heading=tr("Дождитесь переподключения USB","Wait for USB to reconnect")
@@ -274,11 +287,18 @@ func render(){
  text("version","v"+appVersion)
  r:=last
  ready:=r.state=="ready"&&!dirty
- if page>1&&!ready&&!operationActive()&&!(page==4&&sdLast!=nil&&last.state=="error"){page=1;clearPowerHistory()}
+ if page>1&&page!=5&&!ready&&!operationActive()&&!(page==4&&sdLast!=nil&&last.state=="error"){page=1;clearPowerHistory()}
  visible("back",page>1);visible("next",page==1)
  enabled("back",!operationActive())
- for _,name:=range []string{"poweroff","restart","sd"}{visible(name,page==2)}
+ for _,name:=range []string{"poweroff","restart","sd","msc"}{visible(name,page==2)}
  visible("monitor",page==2||page==3);visible("runsd",page==4)
+ visible("runmsc",page==5);visible("readonly",page==5)
+ text("msc",tr("USB Mass Storage","USB Mass Storage"))
+ text("runmsc",tr("Подключить накопитель","Connect USB disk"))
+ if mscActive{text("runmsc",tr("Подключаем…","Connecting…"))}
+ text("readonly",tr("Только чтение","Read only"))
+ enabled("readonly",false);send.Call(controls["readonly"],0x00f1,1,0)
+ enabled("msc",ready&&!operationActive());enabled("runmsc",page==5&&ready&&!operationActive()&&(!mscSent||r.state=="ready"))
  text("monitor",tr("Мониторинг питания","Power monitoring"))
  if page==3{text("monitor",tr("Начать мониторинг","Start monitoring"))};if powerKind=="monitor"{text("monitor",tr("Остановить мониторинг","Stop monitoring"))}
  text("sd",tr("Диагностика SD-карты","SD card diagnostics"))
@@ -306,8 +326,17 @@ func render(){
    v.heading=tr("Мониторинг питания","Power monitoring");v.body=powerBody()
   case 4:
    v.heading=tr("Диагностика SD-карты","SD card diagnostics");v.body=sdBody()
+  case 5:
+   v.heading=tr("USB Mass Storage (экспериментально)","USB Mass Storage (experimental)")
+   v.body=mscBody(r)
+   if mscSent&&!ready&&r.state!="msc"&&r.state!="msc_driver"&&r.state!="msc_multiple"{
+    v.status=tr("○  USB Mass Storage · ожидание","○  USB Mass Storage · waiting")
+    if !mscActive&&time.Since(mscWhen)>25*time.Second{v.status=tr("○  Накопитель не обнаружен","○  USB disk not detected")}
+    v.detail=""
+   }
   }
   v.linkText="";v.linkURL="";v.adbAction=false
+  if page==5&&r.state=="msc"&&r.key==mscSerial{v.linkText=tr("Открыть Управление дисками ↗","Open Disk Management ↗");v.linkURL="disk-management"}
  }
  if advancePending{
   v.heading=tr("Проверяем соединение перед переходом…","Verifying the connection before continuing…")
@@ -390,6 +419,12 @@ func scan(blocked string)result{
   return result{state:"scanerror",detail:e.Error()}
  }
  if len(inv.FEL)>1{return result{state:"multiple"}}
+ if len(inv.MSC)>1{return result{state:"msc_multiple"}}
+ if len(inv.MSC)==1{
+  d:=inv.MSC[0];state:="msc_driver"
+  if strings.EqualFold(d.Service,"USBSTOR")&&d.Problem==0&&(!d.StatusKnown||d.Started){state="msc"}
+  if len(inv.FEL)==0{return result{state:state,key:winusb.MSCSerial(d.Instance),detail:deviceDetail(inv.MSC),driver:d.Service}}
+ }
  if len(inv.FEL)==0{
   server,_:=adbserver.List()
   if r:=adbConnection(inv.ADB,server);r.state!=""{return r}
@@ -443,7 +478,7 @@ func selectADBTarget(targets []adbTarget)(adbTarget,bool){
  return adbTarget{},false
 }
 func startScan(force bool){
- if operationActive(){return}
+ if operationActive()||time.Now().Before(mscWaitScanUntil){return}
  if busy{if force{dirty=true};return}
  busy=true
  if force{lastError="";dirty=true}
@@ -457,6 +492,7 @@ func startScan(force bool){
 func tick(){
  handlePowerEvents()
  handleSDEvents()
+ handleMSCEvents()
  select{
  case r:=<-rebootResults:
   rebootPending=false
@@ -485,9 +521,14 @@ func tick(){
  }
  maybeStartPower()
  maybeStartSD()
+ maybeStartMSC()
  if !operationActive()&&!busy&&time.Since(lastCompleted)>time.Second{startScan(false)}
 }
 func openURL(url string){
+ if url=="disk-management"{
+  shellExec.Call(mainWindow,uintptr(unsafe.Pointer(w("open"))),uintptr(unsafe.Pointer(w("diskmgmt.msc"))),0,0,1)
+  return
+ }
  if url=="device-manager"{
   shellExec.Call(mainWindow,uintptr(unsafe.Pointer(w("open"))),uintptr(unsafe.Pointer(w("devmgmt.msc"))),0,0,1)
   return
@@ -508,6 +549,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   if wp!=1{layoutUI()}
   return 0
  case wmClose:
+  if mscActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь передачи управления USB-накопителю.","Wait for the USB storage handoff.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
   if sdActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь окончания диагностики SD.","Wait for the SD diagnostic to finish.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
   if powerKind!=""{
    if powerKind=="monitor"{
@@ -523,6 +565,11 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
  case wmDeviceChange:
   // Invalidate immediately and let the next scan verify the current connection.
   generation++;lastError="";dirty=true;advancePending=false
+  if mscActive{
+   if mscStarted{render();return 0}
+   mscActive=false
+  }
+  if page==5{last=result{};render();if !busy{startScan(true)};return 0}
   if sdActive{if sdStarted{render();return 0};sdActive=false}
   if powerKind!=""{
    if !powerStarted{powerKind="";powerStopping=false}else{
@@ -560,6 +607,8 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
    if powerKind=="monitor"{stopMonitor()}else if !operationActive()&&!dirty&&last.state=="ready"&&(page==2||page==3){page=3;queuePower("monitor")}
   case idSD:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=4;sdLast=nil;lastSDLog="";render()}
   case idRunSD:queueSD()
+  case idMSC:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=5;resetMSCView();render()}
+  case idRunMSC:queueMSC()
   case idPowerOff,idRestart:
    if page==2&&powerKind==""&&!dirty&&last.state=="ready"{
     g:=generation;key:=last.key;kind:="poweroff"
@@ -610,7 +659,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   }
   color:=rgb(30,46,61)
   if lp==controls["status"]{
-   if last.state=="ready"&&!dirty{color=rgb(0,119,89)}else if last.state=="error"||last.state=="openerror"||last.state=="driver"||last.state=="unsupported"||last.state=="unknown"||last.state=="adb_driver"||last.state=="adb_auth"||last.state=="adb_offline"||last.state=="adb_multiple"{color=rgb(161,82,0)}else{color=rgb(37,95,148)}
+   if (last.state=="ready"||last.state=="msc"&&last.key==mscSerial)&&!dirty{color=rgb(0,119,89)}else if last.state=="error"||last.state=="openerror"||last.state=="driver"||last.state=="unsupported"||last.state=="unknown"||last.state=="adb_driver"||last.state=="adb_auth"||last.state=="adb_offline"||last.state=="adb_multiple"{color=rgb(161,82,0)}else{color=rgb(37,95,148)}
   }
   if lp==controls["version"]{color=rgb(88,105,120)}
   setTextColor.Call(wp,color)
