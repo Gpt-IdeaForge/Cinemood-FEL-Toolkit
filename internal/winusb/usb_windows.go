@@ -234,3 +234,12 @@ func (t *Transport) transfer(proc *syscall.LazyProc,pipe byte,b []byte)(int,erro
 }
 func (t *Transport) Read(b []byte)(int,error){return t.transfer(readPipe,t.in,b)}
 func (t *Transport) Write(b []byte)(int,error){return t.transfer(writePipe,t.out,b)}
+
+// SetTimeout changes the bulk-pipe timeout for a bounded native helper.
+func(t *Transport) SetTimeout(ms uint32)error{
+ for _,p:=range []byte{t.in,t.out}{
+  r,_,e:=setPolicy.Call(t.h,uintptr(p),3,4,uintptr(unsafe.Pointer(&ms)))
+  if r==0{return fmt.Errorf("WinUsb_SetPipePolicy: %w",e)}
+ }
+ return nil
+}

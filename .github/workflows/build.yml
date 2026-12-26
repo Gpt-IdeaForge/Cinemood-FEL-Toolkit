@@ -35,6 +35,8 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
       - name: Test protocol, device detection and compile Windows packages
         run: go test ./...
+      - name: Test native ARM SD helper on a software model
+        run: python docs/test_sd_probe.py
       - name: Vet
         run: go vet ./...
       - name: Build portable Windows application

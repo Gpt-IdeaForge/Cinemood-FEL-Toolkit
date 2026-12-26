@@ -55,3 +55,24 @@ func TestWrongChipNoAccess(t *testing.T){
  m:=&mock{input:bytes.NewReader(nil)}
  if _,e:=NewMMIO(m,Version{SoC:0x1680,Protocol:1});e==nil||m.output.Len()!=0{t.Fatal("unexpected MMIO access")}
 }
+
+func TestSDHelperScopedBackup(t *testing.T){
+ old:=bytes.Repeat([]byte{0x42},0xd00)
+ code:=[]byte{1,2,3,4}
+ image:=make([]byte,0xd00);copy(image,code)
+ result:=make([]byte,0x700);copy(result,[]byte{0x33,0x52,0x44,0x53})
+ m:=&mock{input:bytes.NewReader(bytes.Join([][]byte{readReply(old),writeReply(),readReply(image),exeReply(),readReply(result),writeReply(),readReply(old)},nil))}
+ s:=&MMIO{rw:m}
+ got,e:=s.RunSDProbe(code);if e!=nil||!bytes.Equal(got,result)||m.input.Len()!=0{t.Fatalf("SD execution failed: %v",e)}
+ if !bytes.Contains(m.output.Bytes(),reqBytes(0x102,0x2000,0)){t.Fatal("missing SD execution")}
+}
+func TestSDHelperUnconfirmedDoesNotRestore(t *testing.T){
+ code:=[]byte{1,2,3,4}
+ old:=make([]byte,0xd00);image:=make([]byte,0xd00);copy(image,code)
+ result:=make([]byte,0x700)
+ m:=&mock{input:bytes.NewReader(bytes.Join([][]byte{readReply(old),writeReply(),readReply(image),exeReply(),readReply(result)},nil))}
+ s:=&MMIO{rw:m}
+ if _,e:=s.RunSDProbe(code);e==nil||!s.failed{t.Fatal("unconfirmed execution accepted")}
+ n:=m.output.Len()
+ if e:=s.Close();e==nil||n!=m.output.Len(){t.Fatal("attempted restoration after unconfirmed execution")}
+}

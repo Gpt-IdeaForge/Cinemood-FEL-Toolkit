@@ -1,0 +1,114 @@
+// Package sd performs a bounded, read-only SDHC/SDXC test on CINEMOOD IVI.
+package sd
+
+import (
+ "bytes"
+ "encoding/base64"
+ "encoding/binary"
+ _ "embed"
+ "fmt"
+ "hash/crc32"
+ "time"
+)
+
+//go:embed probe.b64
+var probe string
+
+type Bus interface{
+ Read32(uint32)(uint32,error)
+ Write32(uint32,uint32)error
+ RunSDProbe([]byte)([]byte,error)
+}
+
+const base=0x01c11000
+const gateBit=0x400
+const magic=0x53445233
+var lbas=[3]uint32{0,16,2048}
+
+type Sector struct{LBA,CRC32 uint32; MBR,BootMagic bool}
+type Result struct{
+ Status,Command,Attempts,R7,OCRQuery,OCR,RINT,RCA,LastLBA,Received uint32
+ CID [16]byte
+ Capacity uint64
+ Sectors []Sector
+}
+func parse(b []byte)(Result,error){
+ var r Result
+ if len(b)!=0x700{return r,fmt.Errorf("invalid SD result length")}
+ w:=func(off int)uint32{return binary.LittleEndian.Uint32(b[off:])}
+ if w(0)!=magic{return r,fmt.Errorf("invalid SD result marker")}
+ r.Status=w(4);r.Command=w(8);r.Attempts=w(12);r.R7=w(16);r.OCRQuery=w(20);r.OCR=w(28);r.RINT=w(32);r.LastLBA=w(40);r.RCA=w(48);r.Received=w(60)
+ for i,off:=range []int{72,68,64,44}{binary.BigEndian.PutUint32(r.CID[i*4:],w(off))}
+ if w(88)>>30==1{
+  csize:=(w(84)&0x3f)<<16|w(80)>>16
+  r.Capacity=(uint64(csize)+1)*512*1024
+ }
+ n:=w(92)
+ if n>3||r.Status>13||r.Received>512||(r.Status==0&&(n!=3||r.Received!=512||r.Capacity==0)){return r,fmt.Errorf("inconsistent native SD result")}
+ for i:=0;i<int(n);i++{
+  s:=b[0x100+i*512:0x100+(i+1)*512]
+  r.Sectors=append(r.Sectors,Sector{LBA:lbas[i],CRC32:crc32.ChecksumIEEE(s),MBR:s[510]==0x55&&s[511]==0xaa,BootMagic:bytes.Equal(s[4:12],[]byte("eGON.BT0"))})
+ }
+ return r,nil
+}
+
+type field struct{addr,mask,value uint32}
+var fields=[]field{
+ {0x01c20848,0x0ff00000,0x03300000},
+ {0x01c2084c,0x0000ffff,0x00003333},
+ {0x01c2085c,0x00ff3c00,0x00aa2800},
+ {0x01c20864,0x00ff3c00,0x00551400},
+ {0x01c20060,gateBit,gateBit},
+ {0x01c202c0,gateBit,gateBit},
+ {0x01c20090,0xffffffff,0x8002000e},
+}
+func Probe(b Bus)(r Result,err error){
+ code,e:=base64.StdEncoding.DecodeString(probe);if e!=nil{return r,e}
+ var old [7]uint32
+ for i,f:=range fields{old[i],e=b.Read32(f.addr);if e!=nil{return r,e}}
+ if old[4]&gateBit!=0||old[5]&gateBit!=0||old[6]!=0||old[0]&fields[0].mask!=0x07700000||old[1]&fields[1].mask!=0x7777{
+  return r,fmt.Errorf("MMC2/PC pins not in the expected reset state; no MMC changes")
+ }
+ // Restore the exact previous register values. A poisoned FEL session
+ // refuses further transfers, including these restores.
+ changed:=false
+ defer func(){
+  if !changed{return}
+  for _,i:=range []int{5,6,4,0,1,2,3}{
+   if x:=b.Write32(fields[i].addr,old[i]);x!=nil{err=fmt.Errorf("MMC2 restore: %w (previous result: %v)",x,err);return}
+   got,x:=b.Read32(fields[i].addr)
+   if x!=nil||got!=old[i]{err=fmt.Errorf("MMC2 restore verification failed at 0x%08X: %v",fields[i].addr,x);return}
+  }
+ }()
+ changed=true
+ for i,f:=range fields{if e=b.Write32(f.addr,(old[i]&^f.mask)|f.value);e!=nil{return r,e}}
+ clk,e:=b.Read32(fields[6].addr);if e!=nil{return r,e}
+ if clk!=fields[6].value{return r,fmt.Errorf("MMC2 clock readback mismatch")}
+ wr:=func(off,v uint32)error{return b.Write32(base+off,v)}
+ waitClear:=func(off,mask uint32)error{
+  end:=time.Now().Add(5*time.Second)
+  for{
+   v,e:=b.Read32(base+off);if e!=nil{return e}
+   if v&mask==0{return nil}
+   if time.Now().After(end){return fmt.Errorf("MMC2 timeout at 0x%02X: 0x%08X",off,v)}
+   time.Sleep(20*time.Millisecond)
+  }
+ }
+ update:=func()error{
+  if e:=wr(0x18,0x80202000);e!=nil{return e}
+  if e:=waitClear(0x18,0x80000000);e!=nil{return e}
+  v,e:=b.Read32(base+0x38);if e!=nil{return e}
+  return wr(0x38,v)
+ }
+ if e=wr(0,7);e!=nil{return r,e}
+ if e=waitClear(0,7);e!=nil{return r,e}
+ if e=wr(4,0);e!=nil{return r,e}
+ if e=update();e!=nil{return r,e}
+ for _,f:=range [][2]uint32{{8,0xffffffff},{0xc,0},{0x30,0},{0x38,0xffffffff},{4,0x10000}}{if e=wr(f[0],f[1]);e!=nil{return r,e}}
+ if e=update();e!=nil{return r,e}
+ v,e:=b.Read32(base+4);if e!=nil{return r,e}
+ if v&0x300ff!=0x10000{return r,fmt.Errorf("MMC2 card clock not enabled")}
+ time.Sleep(250*time.Millisecond)
+ data,e:=b.RunSDProbe(code);if e!=nil{return r,e}
+ return parse(data)
+}

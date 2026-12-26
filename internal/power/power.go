@@ -102,3 +102,12 @@ func(p *Controller) PowerOff()(bool,error){
 // RebootA33 is equivalent to sunxi-fel wdreset for A33: watchdog mode = 1.
 // This is a SoC reset, not a PMIC power cycle.
 func RebootA33(r Registers)(bool,error){return r.WriteFinal32(0x01c20cb8,1)}
+
+// CheckSDRail verifies the exact configuration observed on CINEMOOD IVI.
+// It never changes PMIC voltage, enable bits or charging settings.
+func(p *Controller) CheckSDRail()error{
+ enable,e:=p.read(0x10);if e!=nil{return e}
+ v,e:=p.read(0x21);if e!=nil{return e}
+ if enable&2==0||v&0x1f!=0x0e{return fmt.Errorf("DCDC1 configuration differs from expected 3.0 V (0x10=%02X, 0x21=%02X); PMIC unchanged",enable,v)}
+ return nil
+}

@@ -1,0 +1,47 @@
+package sd
+
+import (
+ "encoding/binary"
+ "testing"
+)
+func resultImage()[]byte{
+ b:=make([]byte,0x700)
+ set:=func(off int,v uint32){binary.LittleEndian.PutUint32(b[off:],v)}
+ set(0,magic);set(8,17);set(12,4);set(28,0xc0ff8000)
+ set(88,0x40000000);set(84,3);set(80,0xffff0000)
+ set(60,512);set(92,3)
+ b[0x100+510]=0x55;b[0x100+511]=0xaa
+ copy(b[0x300+4:],[]byte("eGON.BT0"))
+ return b
+}
+func TestParseThreeSectors(t *testing.T){
+ r,e:=parse(resultImage())
+ if e!=nil||len(r.Sectors)!=3||r.Capacity!=128*1024*1024*1024||!r.Sectors[0].MBR||!r.Sectors[1].BootMagic||r.Sectors[2].LBA!=2048{t.Fatalf("%+v %v",r,e)}
+}
+func TestParsePartialAndInvalid(t *testing.T){
+ b:=resultImage()
+ binary.LittleEndian.PutUint32(b[4:],11)
+ binary.LittleEndian.PutUint32(b[92:],1)
+ binary.LittleEndian.PutUint32(b[60:],32)
+ r,e:=parse(b);if e!=nil||len(r.Sectors)!=1||r.Received!=32{t.Fatalf("%+v %v",r,e)}
+ binary.LittleEndian.PutUint32(b[92:],4)
+ if _,e=parse(b);e==nil{t.Fatal("invalid count accepted")}
+ if _,e=parse(b[:32]);e==nil{t.Fatal("truncated result accepted")}
+}
+type fakeBus struct{regs map[uint32]uint32;writes int;ran bool}
+func(b *fakeBus)Read32(a uint32)(uint32,error){return b.regs[a],nil}
+func(b *fakeBus)Write32(a,v uint32)error{
+ b.writes++;b.regs[a]=v
+ if a==base||a==base+0x18{b.regs[a]=0}
+ return nil
+}
+func(b *fakeBus)RunSDProbe([]byte)([]byte,error){b.ran=true;return resultImage(),nil}
+func TestControllerRestore(t *testing.T){
+ b:=&fakeBus{regs:map[uint32]uint32{fields[0].addr:0x77777777,fields[1].addr:0x77777777}}
+ if r,e:=Probe(b);e!=nil||len(r.Sectors)!=3||!b.ran{t.Fatalf("%+v %v",r,e)}
+ for i,f:=range fields{want:=uint32(0);if i<2{want=0x77777777};if b.regs[f.addr]!=want{t.Fatalf("register %x not restored",f.addr)}}
+}
+func TestActiveControllerRejected(t *testing.T){
+ b:=&fakeBus{regs:map[uint32]uint32{fields[4].addr:gateBit}}
+ if _,e:=Probe(b);e==nil||b.writes!=0||b.ran{t.Fatal("active controller modified")}
+}

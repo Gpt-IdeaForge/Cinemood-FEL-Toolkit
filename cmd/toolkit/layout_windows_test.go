@@ -21,7 +21,7 @@ func checkLayout(t *testing.T,s layoutSpec){
   }
  }
  if s.log{
-  a,b:=plan["body"],plan["powerlog"]
+  name:="powerlog";if s.tool==4{name="sdlog"};a,b:=plan["body"],plan[name]
   if b.y-a.y-a.h<units(9,s.dpi){t.Fatal("missing gap between summary and journal")}
  }
 }
@@ -69,6 +69,21 @@ func TestNativeDialogFontLayout(t *testing.T){
    plan:=makeLayout(s)
    for _,pair:=range []struct{name string;need int}{{"status",s.statusHeight},{"instructions",s.titleHeight},{"body",s.bodyHeight},{"detail",s.detailHeight}}{
     if pair.need>plan[pair.name].h{t.Fatalf("%s en=%v: %s has %dpx for %dpx",state,en,pair.name,plan[pair.name].h,pair.need)}
+   }
+  }
+ }
+}
+
+func TestSeparateToolScreens(t *testing.T){
+ for _,dpi:=range []int{96,120,144,192,240,288}{
+  for _,size:=range [][2]int{{650,470},{740,500},{950,700}}{
+   for _,tool:=range []int{2,3,4}{
+    h:=func(n int)int{return units(n,dpi)}
+    s:=layoutSpec{width:h(size[0]),height:h(size[1]),dpi:dpi,statusHeight:h(20),detailHeight:h(32),titleHeight:h(18),bodyHeight:h(64),operations:true,tool:tool,log:tool!=2}
+    checkLayout(t,s)
+    plan:=makeLayout(s)
+    if tool==4{if _,ok:=plan["powerlog"];ok{t.Fatal("power journal on SD screen")};if plan["sdlog"].h<h(64){t.Fatal("SD journal too short")}}
+    if tool==3{if _,ok:=plan["sdlog"];ok{t.Fatal("SD journal on power screen")}}
    }
   }
  }

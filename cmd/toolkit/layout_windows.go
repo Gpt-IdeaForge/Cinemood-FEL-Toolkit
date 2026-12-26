@@ -89,6 +89,7 @@ type layoutSpec struct{
  width,height,dpi int
  statusHeight,detailHeight,titleHeight,bodyHeight int
  operations,adb,link,log bool
+ tool int // 0 legacy test/connection, 2 dashboard, 3 monitor, 4 SD
 }
 func units(n,dpi int)int{return (n*dpi+48)/96}
 func bounded(n,lo,hi int)int{
@@ -127,7 +128,17 @@ func makeLayout(s layoutSpec)map[string]uiRect{
  heading:=bounded(s.titleHeight+u(5),u(22),u(40))
  put("instructions",m,y,content,heading)
  y+=heading+u(8)
- if s.operations{
+ if s.tool==2{
+  bw:=(content-gap)/2
+  put("monitor",m,y,bw,u(32));put("sd",m+bw+gap,y,content-bw-gap,u(32))
+  y+=u(32)+gap
+  put("poweroff",m,y,bw,u(32));put("restart",m+bw+gap,y,content-bw-gap,u(32))
+  y+=u(32)+u(12)
+ }else if s.tool==3||s.tool==4{
+  name:="monitor";if s.tool==4{name="runsd"}
+  put(name,m,y,min(content,u(218)),u(32))
+  y+=u(32)+u(12)
+ }else if s.operations{
   bw:=(content-2*gap)/3
   put("monitor",m,y,bw,u(32))
   put("poweroff",m+bw+gap,y,bw,u(32))
@@ -148,7 +159,8 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   body:=bounded(s.bodyHeight+u(6),min(u(65),free/2),max(1,free-u(64)-gap))
   put("body",m,y,content,body)
   y+=body+gap
-  put("powerlog",m,y,content,max(1,nav-u(12)-y))
+  name:="powerlog";if s.tool==4{name="sdlog"}
+  put(name,m,y,content,max(1,nav-u(12)-y))
  }else{
   put("body",m,y,content,free)
  }
@@ -183,7 +195,7 @@ func layoutUI(){
   detailHeight:measure(dc,font,v.detail,inner),
   titleHeight:measure(dc,titleFont,v.heading,inner),
   bodyHeight:measure(dc,font,v.body,inner),
-  operations:page==2,adb:v.adbAction,link:v.linkURL!="",log:renderedLog}
+  operations:page>1,tool:page,adb:v.adbAction,link:v.linkURL!="",log:renderedLog}
  releaseDC.Call(mainWindow,dc)
  plan:=makeLayout(s)
  for name,r:=range plan{

@@ -67,7 +67,7 @@ func powerBody()string{
 }
 
 func clearPowerHistory(){
- latestSample=nil;powerHistory=nil;powerError="";lastPowerLog=""
+ latestSample=nil;powerHistory=nil;powerError="";lastPowerLog="";if controls["powerlog"]!=0{text("powerlog","")}
 }
 func formatPowerLog()string{
  var b strings.Builder
@@ -82,7 +82,7 @@ func formatPowerLog()string{
  return b.String()
 }
 func queuePower(kind string){
- if page!=2||dirty||last.state!="ready"||powerKind!=""{return}
+ if (kind=="monitor"&&page!=3)||(kind!="monitor"&&page!=2)||dirty||last.state!="ready"||operationActive(){return}
  powerKind=kind;powerKey=last.key;powerGeneration=generation
  powerStarted=false;powerStopping=false;powerError=""
  if kind=="monitor"{clearPowerHistory()}
@@ -91,7 +91,7 @@ func queuePower(kind string){
 }
 func maybeStartPower(){
  if powerKind==""||powerStarted||busy{return}
- if dirty||page!=2||generation!=powerGeneration||last.state!="ready"||last.key!=powerKey{
+ if dirty||(powerKind=="monitor"&&page!=3)||(powerKind!="monitor"&&page!=2)||generation!=powerGeneration||last.state!="ready"||last.key!=powerKey{
   powerKind="";powerStopping=false;render();return
  }
  ctx,cancel:=context.WithCancel(context.Background())

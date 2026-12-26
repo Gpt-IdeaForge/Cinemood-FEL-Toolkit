@@ -1,6 +1,6 @@
 # Application design / Концепция приложения
 
-Status: connection and all three power operations confirmed by the user on real hardware in v0.1.5. v0.1.6 updates the interface; SD operations are next. / Статус: подключение и все три операции управления питанием подтверждены пользователем на реальном устройстве в v0.1.5. v0.1.6 обновляет интерфейс; далее — операции с SD.
+Status: connection and all three power operations confirmed by the user on real hardware in v0.1.5. v0.2.0 adds separate power-monitoring and experimental read-only SD diagnostic screens. / Статус: подключение и все три операции управления питанием подтверждены пользователем на реальном устройстве в v0.1.5. v0.2.0 добавляет отдельные экраны мониторинга и экспериментальной диагностики SD только на чтение.
 
 ## Product goals / Цели
 
@@ -8,7 +8,7 @@ Status: connection and all three power operations confirmed by the user on real 
 |---|---|
 | Portable Windows x64 executable; no separate runtime or console utilities for ordinary use. | Портативный EXE для Windows x64; при обычном использовании не нужны отдельные среды выполнения и консольные утилиты. |
 | Windows USB driver setup is a separate prerequisite; show a guide when missing. ADB support is optional for entry into FEL. | USB-драйвер Windows — отдельный подготовительный шаг; при отсутствии показывать инструкцию. ADB — дополнительный способ входа в FEL. |
-| Two-screen wizard: connection, then operations. | Мастер из двух экранов: подключение, затем операции. |
+| Connection wizard, then operations menu with dedicated tool screens. | Мастер подключения, затем меню операций с отдельными экранами инструментов. |
 | English/Russian switch in top-right, without restart; apply it to messages and instructions as well. | Переключатель EN/RU справа вверху, без перезапуска, включая сообщения и инструкции. |
 | Persistent device status on both screens; recover gracefully from disconnect/reconnect. | Статус устройства на обоих экранах, корректная обработка отключения и подключения. |
 | IdeaForge identity in the footer; clearly labeled acknowledgement of ChatGPT assistance, without implying endorsement or a brand partnership. | Логотип IdeaForge внизу; отдельное нейтральное указание на помощь ChatGPT, без впечатления официального партнёрства или одобрения. |
@@ -37,7 +37,7 @@ Continuously detect device changes, without automatically rebooting or installin
 
 ## Screen 2 — Operations / Экран 2 — Операции
 
-The preview implements power monitoring, PMIC shutdown and A33 watchdog reset; SD operations are planned. / В preview реализованы мониторинг питания, выключение PMIC и сброс A33 через watchdog; операции с SD запланированы.
+The preview implements power monitoring, PMIC shutdown, A33 watchdog reset and a read-only three-sector SD diagnostic. / В preview реализованы мониторинг питания, выключение PMIC, сброс A33 через watchdog и проверка трёх секторов SD только на чтение.
 
 Keep the connection status, selected device, processor, and storage readiness visible. Show the real current mode (FEL or a verified temporary helper/USB Mass Storage); do not retain a stale FEL indicator after a mode change.
 
@@ -70,6 +70,7 @@ Keep progress status and diagnostics visible during work; prevent simultaneous c
 - [x] Windows preparation guide / Инструкция для Windows.
 - [x] Select language/toolkit, implement native connection screen and protocol tests / Выбрать стек, реализовать экран подключения и тесты протокола.
 - [x] Connection and power operations tested by the user on physical Windows/CINEMOOD hardware (v0.1.5) / Подключение и управление питанием проверены пользователем на реальной системе Windows и CINEMOOD (v0.1.5).
+- [x] Implement native SDHC/SDXC three-sector diagnostic and software-model tests / Реализовать диагностику трёх секторов SDHC/SDXC и тесты на программной модели.
 - [ ] Verify read-only single-sector access with a good SD card / Проверить посекторное чтение исправной карты.
 - [ ] Verify RAM-only boot and read-only USB storage on target hardware / Проверить загрузку из RAM и подключение диска только для чтения.
 - [ ] Full backup, verification and error handling / Полное резервное копирование, верификация и обработка ошибок.
