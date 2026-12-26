@@ -66,7 +66,7 @@ func registryGUIDs(h uintptr,d *devInfo)[]string{
  var out []string
  for _,which:=range []uintptr{1,2}{
   key,_,_:=openKey.Call(h,uintptr(unsafe.Pointer(d)),1,0,which,1)
-  if key==^uintuintptr(unsafe.Pointer(0)){continue}
+  if key==^uintptr(0){continue}
   for _,name:=range []string{"DeviceInterfaceGUIDs","DeviceInterfaceGUID"}{
    b:=make([]uint16,2048);size:=uint32(len(b)*2);var kind uint32
    r,_,_:=queryReg.Call(key,uintptr(unsafe.Pointer(w(name))),0,uintptr(unsafe.Pointer(&kind)),uintptr(unsafe.Pointer(&b[0])),uintptr(unsafe.Pointer(&size)))
@@ -80,9 +80,9 @@ func registryGUIDs(h uintptr,d *devInfo)[]string{
 func Scan()(Inventory,error){
  var result Inventory
  h,_,e:=getDevs.Call(0,uintptr(unsafe.Pointer(w("USB"))),0,0x06)
- if h==^uintuintptr(unsafe.Pointer(0)){return result,fmt.Errorf("SetupDiGetClassDevs: %w",e)}
+ if h==^uintptr(0){return result,fmt.Errorf("SetupDiGetClassDevs: %w",e)}
  defer destroy.Call(h)
- for i:=uintuintptr(unsafe.Pointer(0));;i++ {
+ for i:=uintptr(0);;i++ {
   d:=devInfo{};d.Size=uint32(unsafe.Sizeof(d))
   r,_,e:=enumDev.Call(h,i,uintptr(unsafe.Pointer(&d)))
   if r==0{
@@ -113,7 +113,7 @@ func paths(d Device)([]string,error){
    r,_,_:=listSize.Call(uintptr(unsafe.Pointer(&n)),uintptr(unsafe.Pointer(&g)),uintptr(unsafe.Pointer(w(d.Instance))),0)
    if r!=0||n<2||n>65536{break}
    b:=make([]uint16,n)
-   r,_,_ = listPaths.Call(uintptr(unsafe.Pointer(&g)),uintptr(unsafe.Pointer(w(d.Instance))),uintptr(unsafe.Pointer(&b[0])),uintuintptr(unsafe.Pointer(n)),0)
+   r,_,_ = listPaths.Call(uintptr(unsafe.Pointer(&g)),uintptr(unsafe.Pointer(w(d.Instance))),uintptr(unsafe.Pointer(&b[0])),uintptr(n),0)
    if r==0{
     for _,p:=range strings16(b){if !seen[p]{result=append(result,p);seen[p]=true}}
     break
@@ -140,14 +140,14 @@ func openPath(path string)(*Transport,error){
  f,e:=syscall.CreateFile(w(path),0xc0000000,3,nil,3,0x40000000,0)
  if e!=nil{return nil,fmt.Errorf("CreateFile: %w",e)}
  t:=&Transport{file:f}
- r,_,e:=initialize.Call(uintuintptr(unsafe.Pointer(f)),uintptr(unsafe.Pointer(&t.h)))
+ r,_,e:=initialize.Call(uintptr(f),uintptr(unsafe.Pointer(&t.h)))
  if r==0{t.Close();return nil,fmt.Errorf("WinUsb_Initialize: %w",e)}
  var d interfaceDescriptor
  r,_,e=queryInterface.Call(t.h,0,uintptr(unsafe.Pointer(&d)))
  if r==0{t.Close();return nil,fmt.Errorf("WinUsb_QueryInterfaceSettings: %w",e)}
  for i:=byte(0);i<d.Endpoints;i++{
   var p pipeInfo
-  r,_,e=queryPipe.Call(t.h,0,uintuintptr(unsafe.Pointer(i)),uintptr(unsafe.Pointer(&p)))
+  r,_,e=queryPipe.Call(t.h,0,uintptr(i),uintptr(unsafe.Pointer(&p)))
   if r==0{t.Close();return nil,fmt.Errorf("WinUsb_QueryPipe: %w",e)}
   if p.Kind==2{
    if p.ID&0x80!=0{
@@ -160,7 +160,7 @@ func openPath(path string)(*Transport,error){
  if t.in==0||t.out==0{t.Close();return nil,fmt.Errorf("missing bulk endpoints")}
  timeout:=uint32(1500)
  for _,p:=range []byte{t.in,t.out}{
-  r,_,e=setPolicy.Call(t.h,uintuintptr(unsafe.Pointer(p)),3,4,uintptr(unsafe.Pointer(&timeout)))
+  r,_,e=setPolicy.Call(t.h,uintptr(p),3,4,uintptr(unsafe.Pointer(&timeout)))
   if r==0{t.Close();return nil,fmt.Errorf("WinUsb_SetPipePolicy: %w",e)}
  }
  return t,nil
@@ -172,7 +172,7 @@ func (t *Transport) Close(){
 func (t *Transport) transfer(proc *syscall.LazyProc,pipe byte,b []byte)(int,error){
  if len(b)==0{return 0,nil}
  var n uint32
- r,_,e:=proc.Call(t.h,uintuintptr(unsafe.Pointer(pipe)),uintptr(unsafe.Pointer(&b[0])),uintptr(len(b)),uintptr(unsafe.Pointer(&n)),0)
+ r,_,e:=proc.Call(t.h,uintptr(pipe),uintptr(unsafe.Pointer(&b[0])),uintptr(len(b)),uintptr(unsafe.Pointer(&n)),0)
  if r==0{return int(n),fmt.Errorf("%s: %w",proc.Name,e)}
  if n==0||n>uint32(len(b)){return 0,io.ErrUnexpectedEOF}
  return int(n),nil
