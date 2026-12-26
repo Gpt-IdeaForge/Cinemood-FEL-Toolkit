@@ -13,3 +13,13 @@ Rebuild using an ARMv7-A GNU/LLVM assembler and extract .text without relocation
 Run / запуск проверки: `python docs/test_sd_probe.py`.
 This instruction-level model checks the embedded binary's command allowlist, success, timeout and partial-read paths, not electrical or hardware behavior.
 Модель проверяет команды встроенного бинарного кода, успешное чтение, тайм-ауты и частичное чтение; не моделирует электрические характеристики или реальное устройство.
+
+## Extended diagnostics / Расширенная диагностика (v0.2.2)
+
+[sd-detail.S](sd-detail.S), embedded / встроен: `internal/sd/detail.b64`. Same SRAM layout / та же область SRAM. Configuration / конфигурация: 0x26c0, four little-endian words / четыре слова LE: mode, RCA, LBA, length.
+
+Mode 0: CMD13, ACMD51 (SCR), ACMD13 (SD Status). Mode 1: bounded read-only sequential CMD17 with additive sum (up to 2 MiB). Mode 2: ACMD6, temporary 4-bit bus on card and controller. No writes or erases. / Режим 0: параметры карты; режим 1: последовательное чтение CMD17 с суммой до 2 МиБ; режим 2: временная 4-битная шина карты и контроллера. Без записи и стирания данных.
+
+Host validates boot0 header length and additive checksum (stamp 0x5F0A6C39), compares two read-speed samples, restores SRAM and controller state on healthy FEL. The next card initialization resets card protocol state. / Хост проверяет длину boot0 и аддитивную сумму (штамп 0x5F0A6C39), сравнивает два измерения скорости, восстанавливает SRAM и контроллер при исправном FEL. Следующая инициализация карты сбрасывает состояние протокола.
+
+Run / запуск проверки: `python docs/test_sd_detail.py`. Model tests verify the embedded code; hardware verification is pending. / Модель проверяет встроенный код; проверка на реальной плате ещё требуется.

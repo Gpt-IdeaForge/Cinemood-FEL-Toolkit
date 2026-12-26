@@ -28,9 +28,14 @@ var lbas=[3]uint32{0,16,2048}
 type Sector struct{LBA,CRC32 uint32; MBR,BootMagic bool}
 type Result struct{
  Status,Command,Attempts,R7,OCRQuery,OCR,RINT,RCA,LastLBA,Received uint32
- CID [16]byte
+ CID,CSD [16]byte
  Capacity uint64
  Sectors []Sector
+ Details CardDetails
+ Boot BootInfo
+ Speeds []Speed
+ ExtraFailure *ExtraFailure
+ SpeedMismatch bool
 }
 func parse(b []byte)(Result,error){
  var r Result
@@ -39,6 +44,7 @@ func parse(b []byte)(Result,error){
  if w(0)!=magic{return r,fmt.Errorf("invalid SD result marker")}
  r.Status=w(4);r.Command=w(8);r.Attempts=w(12);r.R7=w(16);r.OCRQuery=w(20);r.OCR=w(28);r.RINT=w(32);r.LastLBA=w(40);r.RCA=w(48);r.Received=w(60)
  for i,off:=range []int{72,68,64,44}{binary.BigEndian.PutUint32(r.CID[i*4:],w(off))}
+ for i,off:=range []int{88,84,80,76}{binary.BigEndian.PutUint32(r.CSD[i*4:],w(off))}
  if w(88)>>30==1{
   csize:=(w(84)&0x3f)<<16|w(80)>>16
   r.Capacity=(uint64(csize)+1)*512*1024
@@ -47,6 +53,7 @@ func parse(b []byte)(Result,error){
  if n>3||r.Status>13||r.Received>512||(r.Status==0&&(n!=3||r.Received!=512||r.Capacity==0)){return r,fmt.Errorf("inconsistent native SD result")}
  for i:=0;i<int(n);i++{
   s:=b[0x100+i*512:0x100+(i+1)*512]
+  if i==1{r.Boot=bootHeader(s)}
   r.Sectors=append(r.Sectors,Sector{LBA:lbas[i],CRC32:crc32.ChecksumIEEE(s),MBR:s[510]==0x55&&s[511]==0xaa,BootMagic:bytes.Equal(s[4:12],[]byte("eGON.BT0"))})
  }
  return r,nil
@@ -110,5 +117,23 @@ func Probe(b Bus)(r Result,err error){
  if v&0x300ff!=0x10000{return r,fmt.Errorf("MMC2 card clock not enabled")}
  time.Sleep(250*time.Millisecond)
  data,e:=b.RunSDProbe(code);if e!=nil{return r,e}
- return parse(data)
+ r,e=parse(data);if e!=nil||r.Status!=0{return r,e}
+ if extra,ok:=b.(extraBus);ok{
+  changeClock:=func(hz uint32)error{
+   var value uint32
+   switch hz{case 12000000:value=0x80000001;case 24000000:value=0x80000000;default:return fmt.Errorf("unsupported test clock")}
+   if e:=wr(4,0);e!=nil{return e}
+   if e:=update();e!=nil{return e}
+   if e:=b.Write32(fields[6].addr,value);e!=nil{return e}
+   got,e:=b.Read32(fields[6].addr);if e!=nil{return e}
+   if got!=value{return fmt.Errorf("MMC2 clock readback mismatch")}
+   if e=wr(4,0x10000);e!=nil{return e}
+   if e=update();e!=nil{return e}
+   got,e=b.Read32(base+4);if e!=nil{return e}
+   if got&0x300ff!=0x10000{return fmt.Errorf("MMC2 clock update failed")}
+   return nil
+  }
+  e=extend(&r,extra,changeClock)
+ }
+ return r,e
 }

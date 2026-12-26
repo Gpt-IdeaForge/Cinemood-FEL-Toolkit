@@ -3,21 +3,39 @@ package fel
 import (
  "bytes"
  "fmt"
+ "encoding/binary"
+ "time"
 )
 
 // RunSDProbe stages only the bounded A33 SD diagnostic helper in SRAM.
 // A failed transport/execute or unconfirmed completion poisons the session.
 // The scratch area used by the word helper is disjoint from this region.
-func(m *MMIO) RunSDProbe(code []byte)(result []byte,err error){
+func(m *MMIO) RunSDProbe(code []byte)([]byte,error){
+ result,_,err:=m.runSDHelper(code,nil)
+ return result,err
+}
+
+// RunSDExtra uses the same verified SRAM range, with a limited config record
+// and measures the entire native EXECUTE transaction (not the upload/restore).
+func(m *MMIO) RunSDExtra(code []byte,mode,rca,lba,length uint32)([]byte,time.Duration,error){
+ if mode>2||rca==0||rca&0xffff!=0||mode==1&&(length==0||length>0x200000||length&3!=0||uint64(lba)+(uint64(length)+511)/512>1<<32){
+  return nil,0,fmt.Errorf("invalid SD diagnostic parameters")
+ }
+ config:=make([]byte,16)
+ for i,v:=range []uint32{mode,rca,lba,length}{binary.LittleEndian.PutUint32(config[i*4:],v)}
+ return m.runSDHelper(code,config)
+}
+func(m *MMIO) runSDHelper(code,config []byte)(result []byte,elapsed time.Duration,err error){
  const address uint32=0x2000
  const offset=0x600
  const size=0xd00
- if e:=m.usable(address);e!=nil{return nil,e}
- if len(code)==0||len(code)>offset||len(code)%4!=0{return nil,fmt.Errorf("invalid SD helper size")}
+ if e:=m.usable(address);e!=nil{return nil,0,e}
+ if len(code)==0||len(code)>offset||len(code)%4!=0{return nil,0,fmt.Errorf("invalid SD helper size")}
  old,e:=readMemory(m.rw,address,size)
- if e!=nil{m.failed=true;return nil,e}
+ if e!=nil{m.failed=true;return nil,0,e}
  image:=make([]byte,size)
  copy(image,code)
+ copy(image[offset+0xc0:],config)
  defer func(){
   if m.failed{return}
   e:=writeMemory(m.rw,address,old)
@@ -28,15 +46,17 @@ func(m *MMIO) RunSDProbe(code []byte)(result []byte,err error){
   }
   if e!=nil{m.failed=true;err=fmt.Errorf("SD SRAM restore: %w",e)}
  }()
- if e=writeMemory(m.rw,address,image);e!=nil{m.failed=true;return nil,e}
+ if e=writeMemory(m.rw,address,image);e!=nil{m.failed=true;return nil,0,e}
  got,e:=readMemory(m.rw,address,size)
- if e!=nil{m.failed=true;return nil,e}
- if !bytes.Equal(got,image){return nil,fmt.Errorf("SD helper verification mismatch")}
- if _,e=execute(m.rw,address);e!=nil{m.failed=true;return nil,fmt.Errorf("SD helper execution: %w",e)}
+ if e!=nil{m.failed=true;return nil,0,e}
+ if !bytes.Equal(got,image){return nil,0,fmt.Errorf("SD helper verification mismatch")}
+ start:=time.Now()
+ if _,e=execute(m.rw,address);e!=nil{m.failed=true;return nil,0,fmt.Errorf("SD helper execution: %w",e)}
+ elapsed=time.Since(start)
  result,e=readMemory(m.rw,address+offset,size-offset)
- if e!=nil{m.failed=true;return nil,e}
+ if e!=nil{m.failed=true;return nil,0,e}
  if len(result)<4||!bytes.Equal(result[:4],[]byte{0x33,0x52,0x44,0x53}){
-  m.failed=true;return nil,fmt.Errorf("SD helper completion not confirmed; reconnect device")
+  m.failed=true;return nil,0,fmt.Errorf("SD helper completion not confirmed; reconnect device")
  }
- return result,nil
+ return result,elapsed,nil
 }

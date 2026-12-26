@@ -76,3 +76,16 @@ func TestSDHelperUnconfirmedDoesNotRestore(t *testing.T){
  n:=m.output.Len()
  if e:=s.Close();e==nil||n!=m.output.Len(){t.Fatal("attempted restoration after unconfirmed execution")}
 }
+
+func TestSDExtraParametersAndScopedRestore(t *testing.T){
+ old:=bytes.Repeat([]byte{0x42},0xd00)
+ code:=[]byte{1,2,3,4}
+ image:=make([]byte,0xd00);copy(image,code)
+ for i,v:=range []uint32{1,0x13880000,2048,1024}{binary.LittleEndian.PutUint32(image[0x6c0+4*i:],v)}
+ result:=make([]byte,0x700);copy(result,[]byte{0x33,0x52,0x44,0x53})
+ m:=&mock{input:bytes.NewReader(bytes.Join([][]byte{readReply(old),writeReply(),readReply(image),exeReply(),readReply(result),writeReply(),readReply(old)},nil))}
+ s:=&MMIO{rw:m}
+ if got,elapsed,e:=s.RunSDExtra(code,1,0x13880000,2048,1024);e!=nil||elapsed<=0||!bytes.Equal(got,result)||m.input.Len()!=0{t.Fatalf("SD extra execution: %v",e)}
+ n:=m.output.Len()
+ if _,_,e:=s.RunSDExtra(code,1,0x13880000,0xffffffff,1024);e==nil||n!=m.output.Len(){t.Fatal("overflowing read accepted")}
+}

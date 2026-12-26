@@ -36,7 +36,11 @@ jobs:
       - name: Test protocol, device detection and compile Windows packages
         run: go test ./...
       - name: Test native ARM SD helper on a software model
-        run: python docs/test_sd_probe.py
+        run: |
+          python docs/test_sd_probe.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python docs/test_sd_detail.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Vet
         run: go vet ./...
       - name: Build portable Windows application
