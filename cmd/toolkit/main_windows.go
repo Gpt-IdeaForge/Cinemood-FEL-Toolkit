@@ -103,14 +103,15 @@ type drawItem struct {
  Rect rectangle
  ItemData uintptr
 }
-type result struct{ generation uint64; state,detail,driver,key,serial string; ver fel.Version; adb int; problem uint32; nativeADB bool }
+type adbTarget struct{ serial,key,description string }
+type result struct{ generation uint64; state,detail,driver,key string; ver fel.Version; problem uint32; targets []adbTarget }
 type rebootResult struct{ sent bool; err error }
 func w(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
 func tr(ru,en string)string{if english{return en};return ru}
 func px(n int)int{return n*scale/96}
 func rgb(r,g,b uintptr)uintptr{return r|g<<8|b<<16}
 func label(name string,x,y,ww,hh int,fontHandle uintptr){
- add(name,"STATIC",0,0,x,y,ww,hh,fontHandle)
+ add(name,"STATIC",0x80,0,x,y,ww,hh,fontHandle) // SS_NOPREFIX: show literal ampersands in USB IDs
 }
 func button(name string,id,x,y,ww,hh int){
  add(name,"BUTTON",0x00010000|0x00000000,id,x,y,ww,hh,font)
@@ -195,43 +196,34 @@ func viewFor(r result) connectionView {
   v.detail="USB 1F3A:EFE8"
   v.heading=tr("Оставьте подключённым только кубик","Keep only the projector connected")
   v.body=tr("Отключите остальные устройства Allwinner.\r\nПрограмма не выбирает устройство автоматически.","Disconnect the other Allwinner devices.\r\nThe application will not select a target automatically.")
- case "adb_verified":
-  v.status=tr("●  ADB подключён · CINEMOOD","●  ADB connected · CINEMOOD")
-  v.detail=tr("Cubic · ADB авторизован · локальный ADB-сервер","Cubic · ADB authorized · local ADB server")
-  v.heading=tr("Переведите кубик в FEL","Switch the projector to FEL")
-  v.adbAction=true;v.adbEnabled=true
-  v.body=tr("Нажмите кнопку. После подтверждения программа отправит команду\r\nперезагрузки в FEL и автоматически обнаружит новый режим.\r\nКоманда проверена на прошивке PC_USER.","Click the button. After confirmation the application will send the\r\nFEL reboot request and automatically detect the new mode.\r\nThe command was previously verified on PC_USER firmware.")
- case "adb","adb_auth","adb_offline","adb_multiple":
+ case "adb_server","adb","adb_auth","adb_offline","adb_multiple","adb_driver":
   v.status=tr("●  ADB подключён","●  ADB connected")
+  v.detail=r.detail
   if r.state=="adb_auth"{v.status=tr("●  ADB · требуется авторизация","●  ADB · authorization required")}
   if r.state=="adb_offline"{v.status=tr("●  ADB · устройство offline","●  ADB · device offline")}
   if r.state=="adb_multiple"{v.status=tr("●  Подключено несколько устройств ADB","●  Multiple ADB devices connected")}
-  v.detail=r.detail
-  if v.detail==""{v.detail=tr("USB-интерфейс ADB обнаружен. Модель/авторизация не проверены.","ADB USB interface detected. Model/authorization not verified.")}
+  if r.state=="adb_driver"{v.status=tr("●  ADB без рабочего драйвера","●  ADB without a working driver")}
   v.heading=tr("Переведите кубик в FEL","Switch the projector to FEL")
-  v.adbAction=true;v.adbEnabled=r.nativeADB
-  if r.nativeADB{
-   v.body=tr("Нажмите кнопку для автоматического входа в FEL.\r\nСначала программа проверит модель кубика и авторизацию ADB.\r\nЕсли Android запросит разрешение на отладку по USB, подтвердите его.","Click the button to enter FEL automatically.\r\nThe application first verifies the projector model and ADB authorization.\r\nIf Android requests USB debugging authorization, approve it.")
-  }else if r.state=="adb_auth"{
-   v.body=tr("Подтвердите авторизацию отладки по USB на кубике. Кнопка станет активной\r\nпосле подтверждения модели и авторизации.","Approve USB debugging authorization on the projector. The button will become\r\navailable after the model and authorization are verified.")
-  }else if r.state=="adb_offline"{
-   v.body=tr("Переподключите USB и дождитесь авторизованного ADB.\r\nКнопка станет активной после восстановления связи.","Reconnect USB and wait for authorized ADB.\r\nThe button becomes available when the connection is restored.")
-  }else if r.state=="adb_multiple"{
-   v.body=tr("Отключите остальные Android-устройства.\r\nПрограмма не отправляет команду при неоднозначной цели.","Disconnect other Android devices.\r\nThe application does not send a command to an ambiguous target.")
-  }else{
-   v.body=tr("Для автоматической перезагрузки нужен доступ к ADB: рабочий\r\nWinUSB-драйвер интерфейса ADB либо авторизованный локальный ADB-сервер.\r\nПосле появления доступа кнопка станет активной.","Automatic reboot requires ADB access: a working WinUSB driver\r\nfor the ADB interface, or an authorized local ADB server.\r\nThe button becomes available when access is detected.")
+  // The button is available for every detected ADB state. Authorization,
+  // driver access and remote service errors are handled by the actual command.
+  v.adbAction=true;v.adbEnabled=true
+  v.body=tr("Нажмите кнопку. Программа отправит команду перезагрузки в FEL\r\nи автоматически обнаружит новый режим.\r\nЕсли Android запросит разрешение на отладку по USB, подтвердите его.","Click the button. The application will send the FEL reboot command\r\nand automatically detect the new mode.\r\nIf Android requests USB debugging authorization, approve it.")
+  switch r.state{
+  case "adb_auth":
+   v.body=tr("Подтвердите авторизацию отладки по USB на кубике, если появится запрос.\r\nНажмите кнопку для перезагрузки в FEL.","Approve USB debugging authorization on the projector if requested.\r\nClick the button to reboot into FEL.")
+  case "adb_offline":
+   v.body=tr("ADB не отвечает. При необходимости переподключите USB.\r\nНажмите кнопку для попытки перезагрузки в FEL.","ADB is not responding. Reconnect USB if needed.\r\nClick the button to attempt a reboot into FEL.")
+  case "adb_multiple":
+   v.body=tr("Нажмите кнопку и выберите нужное устройство.\r\nКоманда будет отправлена только выбранному устройству.","Click the button and select the intended device.\r\nThe command is sent only to the selected device.")
+  case "adb_driver":
+   v.linkText=tr("Руководство по USB-драйверам Android","Android USB driver guide")
+   v.linkURL="https://developer.android.com/studio/run/oem-usb"
+   v.body=tr("Это интерфейс ADB, не FEL. Для перезагрузки нужен доступ к ADB.\r\nЕсли попытка завершится ошибкой, установите подходящий драйвер\r\nили войдите в FEL кнопками. Не заменяйте драйвер ADB драйвером FEL.","This is an ADB interface, not FEL. Reboot requires ADB access.\r\nIf the attempt fails, install the appropriate driver or use the\r\nphysical buttons. Do not replace the ADB driver with the FEL driver.")
   }
  case "adb_connecting":
-  v.status=tr("○  Проверяем ADB и модель кубика…","○  Verifying ADB and projector model…")
+  v.status=tr("○  Отправляем команду ADB…","○  Sending ADB command…")
   v.heading=tr("При необходимости подтвердите доступ","Approve access if requested")
-  v.body=tr("Если кубик запросит авторизацию отладки по USB, подтвердите её.\r\nПерезагрузка будет отправлена только после проверки модели.\r\nНе отсоединяйте USB во время проверки.","If the projector requests USB debugging authorization, approve it.\r\nThe reboot is sent only after the model is verified.\r\nDo not unplug USB during verification.")
- case "adb_driver":
-  v.status=tr("●  ADB без рабочего драйвера","●  ADB without a working driver")
-  v.detail=r.detail
-  v.heading=tr("Установите подходящий драйвер ADB","Install the appropriate ADB driver")
-  v.linkText=tr("Руководство по USB-драйверам Android  ↗","Android USB driver guide  ↗")
-  v.linkURL="https://developer.android.com/studio/run/oem-usb"
-  v.body=tr("Это интерфейс ADB, не FEL. Не заменяйте его драйвером FEL.\r\nУстановите подходящий драйвер ADB либо войдите в FEL кнопками:\r\nвыключите кубик, зажмите «Вправо», подключите USB,\r\nвключите и трижды коротко нажмите Power.","This is an ADB interface, not FEL. Do not replace it with a FEL driver.\r\nInstall the appropriate ADB driver or enter FEL with buttons:\r\nshut down, hold Right, connect USB, power on,\r\nthen briefly press Power three times.")
+  v.body=tr("Если кубик запросит авторизацию отладки по USB, подтвердите её.\r\nНе отсоединяйте USB во время перезагрузки.","If the projector requests USB debugging authorization, approve it.\r\nDo not unplug USB during reboot.")
  case "unknown":
   v.status=tr("●  Подключено неопознанное USB-устройство","●  Unidentified USB device connected")
   v.detail=r.detail
@@ -296,7 +288,12 @@ func render(){
  text("recommendationLink",v.linkText)
  visible("recommendationLink",v.linkURL!="")
  visible("reboot",v.adbAction);enabled("reboot",activeADB)
- if v.adbAction{place("body",27,260,756,159)}else if v.linkURL!=""{place("body",27,243,756,174)}else{place("body",27,210,756,207)}
+ if v.adbAction&&v.linkURL!=""{
+  place("recommendationLink",27,251,740,29);place("body",27,287,756,132)
+ }else{
+  place("recommendationLink",27,209,740,29)
+  if v.adbAction{place("body",27,260,756,159)}else if v.linkURL!=""{place("body",27,243,756,174)}else{place("body",27,210,756,207)}
+ }
 }
 
 func deviceDetail(ds []winusb.Device) string{
@@ -310,36 +307,48 @@ func deviceDetail(ds []winusb.Device) string{
  if len(ds)>1{detail+=fmt.Sprintf("  (+%d)",len(ds)-1)}
  return detail
 }
+// Use every transport reported by ADB, without product, model, serial-pattern
+// or vendor restrictions. Prefer the already-running server over direct USB.
+func adbConnection(usb []winusb.Device,server []adbserver.Device)result{
+ r:=result{detail:deviceDetail(usb)}
+ if len(server)>0{
+  r.state="adb_server"
+  for _,d:=range server{
+   desc:=d.Serial
+   if d.Model!=""{desc+=" | "+d.Model}
+   desc+=" | "+d.State
+   r.targets=append(r.targets,adbTarget{serial:d.Serial,description:desc})
+  }
+  if r.detail!=""{r.detail+="\r\n"}
+  r.detail+="ADB: "+r.targets[0].description
+  if len(server)>1{r.state="adb_multiple";r.detail+=fmt.Sprintf(" (+%d)",len(server)-1)}else{
+   switch server[0].State{case "unauthorized":r.state="adb_auth";case "offline":r.state="adb_offline"}
+  }
+  return r
+ }
+ if len(usb)==0{return result{}}
+ r.state="adb"
+ for _,d:=range usb{
+  desc:=deviceDetail([]winusb.Device{d})+"\r\n"+d.Instance
+  r.targets=append(r.targets,adbTarget{key:d.Instance,description:desc})
+ }
+ if len(usb)>1{r.state="adb_multiple"}else{
+  d:=usb[0]
+  if d.Problem!=0||d.Service==""||(d.StatusKnown&&!d.Started){r.state="adb_driver"}
+ }
+ return r
+}
 func scan(blocked string)result{
  inv,e:=winusb.Scan()
- if e!=nil{return result{state:"scanerror",detail:e.Error()}}
+ if e!=nil{
+  server,_:=adbserver.List()
+  if len(server)>0{return adbConnection(nil,server)}
+  return result{state:"scanerror",detail:e.Error()}
+ }
  if len(inv.FEL)>1{return result{state:"multiple"}}
  if len(inv.FEL)==0{
-  // Use PnP independently of adb.exe, and supplement it with the local
-  // server if it is already running. A phone/emulator cannot be rebooted.
   server,_:=adbserver.List()
-  if d,ok:=adbserver.AuthorizedCubic(server);ok{
-   return result{state:"adb_verified",serial:d.Serial,adb:len(inv.ADB)}
-  }
-  if len(inv.ADB)>0{
-   detail:=deviceDetail(inv.ADB)
-   available:=false
-   for _,d:=range inv.ADB{if d.Problem==0&&d.Service!=""&&(!d.StatusKnown||d.Started){available=true;break}}
-   if !available{return result{state:"adb_driver",detail:detail,adb:len(inv.ADB)}}
-   var candidates []adbserver.Device
-   for _,d:=range server{if d.LocalCandidate(){candidates=append(candidates,d)}}
-   if len(inv.ADB)>1{return result{state:"adb_multiple",detail:detail,adb:len(inv.ADB)}}
-   d:=inv.ADB[0]
-   native:=strings.EqualFold(d.Service,"WinUSB")&&d.Problem==0&&(!d.StatusKnown||d.Started)&&len(candidates)==0
-   r:=result{state:"adb",detail:detail,adb:1,key:d.Instance,nativeADB:native}
-   if len(candidates)==1{
-    switch candidates[0].State{
-    case "unauthorized":r.state="adb_auth"
-    case "offline":r.state="adb_offline"
-    }
-   }
-   return r
-  }
+  if r:=adbConnection(inv.ADB,server);r.state!=""{return r}
   if len(inv.Unknown)>0{return result{state:"unknown",detail:deviceDetail(inv.Unknown)}}
   return result{state:"none"}
  }
@@ -359,21 +368,35 @@ func scan(blocked string)result{
  if v.Supported(){r.state="ready"}else{r.state="unsupported"}
  return r
 }
-func rebootTarget(target result)(bool,error){
- if target.state=="adb_verified"&&target.serial!=""{return adbserver.RebootEFEX(target.serial)}
- if !target.nativeADB||target.key==""{return false,fmt.Errorf("no supported ADB target selected")}
+func rebootTarget(target adbTarget)(bool,error){
+ if target.serial!=""{return adbserver.RebootEFEX(target.serial)}
+ if target.key==""{return false,fmt.Errorf("no ADB device selected")}
  inv,e:=winusb.Scan()
  if e!=nil{return false,e}
- if len(inv.FEL)!=0||len(inv.ADB)!=1||inv.ADB[0].Instance!=target.key{
-  return false,fmt.Errorf("the ADB target changed; no reboot was sent")
+ for _,d:=range inv.ADB{
+  if d.Instance!=target.key{continue}
+  t,e:=winusb.OpenADB(d)
+  if e!=nil{return false,fmt.Errorf("ADB USB access failed: %w",e)}
+  defer t.Close()
+  return adbwire.RebootEFEX(t,adbwire.LocalKey)
  }
- d:=inv.ADB[0]
- if d.Problem!=0||!strings.EqualFold(d.Service,"WinUSB")||(d.StatusKnown&&!d.Started){return false,fmt.Errorf("ADB WinUSB is not ready")}
- if current,e:=adbserver.List();e==nil{for _,d:=range current{if d.LocalCandidate(){return false,fmt.Errorf("a local ADB server now owns a device; wait for its authorization or stop it before using direct USB")}}}
- t,e:=winusb.OpenADB(d)
- if e!=nil{return false,fmt.Errorf("ADB USB access failed. Close other ADB tools or authorize the existing ADB server: %w",e)}
- defer t.Close()
- return adbwire.RebootEFEX(t,adbwire.LocalKey)
+ return false,fmt.Errorf("the selected ADB device is no longer connected")
+}
+// Multiple transports are presented individually. Yes selects the displayed
+// device; No advances to the next one; Cancel sends no command.
+func selectADBTarget(targets []adbTarget)(adbTarget,bool){
+ for i,target:=range targets{
+  prompt:=tr("Перезагрузить это устройство в FEL?","Reboot this device into FEL?")+"\r\n\r\n"+target.description
+  flags:=uintptr(0x124) // Yes / No, confirmation
+  if len(targets)>1{
+   flags=0x123 // Yes / No / Cancel, confirmation
+   prompt=fmt.Sprintf("%d / %d\r\n",i+1,len(targets))+prompt+tr("\r\n\r\nДа — перезагрузить; Нет — следующее; Отмена — выход.","\r\n\r\nYes — reboot; No — next device; Cancel — exit.")
+  }
+  answer,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(prompt))),uintptr(unsafe.Pointer(w(windowTitle))),flags)
+  if answer==6{return target,true}
+  if answer!=7{return adbTarget{},false}
+ }
+ return adbTarget{},false
 }
 func startScan(force bool){
  if busy{if force{dirty=true};return}
@@ -444,10 +467,9 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   case idChatLogo:openURL("https://chatgpt.com/")
   case idReboot:
    if activeADB&&!dirty&&!rebootPending{
-    target:=last
     targetGeneration:=generation
-    answer,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Проверить кубик и перезагрузить его в FEL? При необходимости подтвердите авторизацию ADB на кубике.","Verify the projector and reboot into FEL? Approve ADB authorization on the projector if requested.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
-    if answer==6&&targetGeneration==generation&&!dirty{
+    target,confirmed:=selectADBTarget(last.targets)
+    if confirmed&&targetGeneration==generation&&!dirty{
      rebootPending=true;render()
      go func(){sent,e:=rebootTarget(target);rebootResults<-rebootResult{sent,e}}()
     }

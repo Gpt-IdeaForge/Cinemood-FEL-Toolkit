@@ -11,7 +11,6 @@ import (
  "fmt"
  "io"
  "math/big"
- "strings"
 )
 const (
  cnxn uint32=0x4e584e43
@@ -69,17 +68,9 @@ func publicKey(k *rsa.PrivateKey)([]byte,error){
  binary.LittleEndian.PutUint32(b[520:],uint32(k.E))
  return []byte(base64.StdEncoding.EncodeToString(b)+" Cinemood-FEL-Toolkit\x00"),nil
 }
-func cubicBanner(raw []byte)bool{
- s:=strings.TrimRight(string(raw),"\x00")
- fields:=strings.SplitN(s,":",3)
- if len(fields)!=3||fields[0]!="device"{return false}
- props:=map[string]string{}
- for _,p:=range strings.Split(fields[2],";"){k,v,ok:=strings.Cut(p,"=");if ok{props[k]=v}}
- return strings.EqualFold(props["ro.product.name"],"Cubic")&&strings.EqualFold(props["ro.product.model"],"Cubic")&&props["ro.product.device"]=="0001"
-}
-// RebootEFEX establishes an authorized USB session, verifies the device banner,
-// then opens exactly the fixed reboot:efex service. sent means the request was
-// dispatched (not that the projector actually entered FEL).
+// RebootEFEX establishes an authorized USB session and opens the fixed
+// reboot:efex service, regardless of the model advertised by the device.
+// sent means the request was dispatched, not that the device entered FEL.
 func RebootEFEX(rw io.ReadWriter,key func()(*rsa.PrivateKey,error))(sent bool,err error){
  if e:=send(rw,packet{cnxn,version,maxData,[]byte("host::\x00")});e!=nil{return false,fmt.Errorf("ADB connect: %w",e)}
  var private *rsa.PrivateKey
@@ -93,7 +84,6 @@ func RebootEFEX(rw io.ReadWriter,key func()(*rsa.PrivateKey,error))(sent bool,er
   switch p.cmd{
   case cnxn:
    if p.a0!=version||p.a1<maxData{return false,fmt.Errorf("unsupported ADB protocol 0x%08x / maxdata %d",p.a0,p.a1)}
-   if !cubicBanner(p.data){return false,fmt.Errorf("ADB identification did not confirm a Cubic projector; reboot was not sent")}
    if e=send(rw,packet{open,1,0,[]byte("reboot:efex\x00")});e!=nil{return false,fmt.Errorf("ADB reboot request: %w",e)}
    reply,e:=receive(rw)
    if e!=nil{return true,fmt.Errorf("ADB reboot acknowledgment: %w",e)}

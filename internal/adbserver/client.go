@@ -14,13 +14,6 @@ const address="127.0.0.1:5037"
 type Device struct {
  Serial,State,Product,Model,Device,USB string
 }
-func (d Device) Cubic()bool{
- return strings.EqualFold(d.Model,"Cubic")&&strings.EqualFold(d.Product,"Cubic")&&d.Device=="0001"
-}
-func (d Device) LocalCandidate()bool{
- // Do not mistake TCP/network or emulator transports for a USB projector.
- return d.Serial!=""&&!strings.ContainsAny(d.Serial,": \r\n\t")&&!strings.HasPrefix(d.Serial,"emulator-")&&!strings.Contains(d.Serial,"._adb")&&!strings.HasSuffix(d.Serial,".local")
-}
 func parseDevices(body string)[]Device{
  var out []Device
  for _,line:=range strings.Split(body,"\n"){
@@ -62,30 +55,29 @@ func status(r io.Reader)error{
  default:return fmt.Errorf("invalid ADB status: %q",b)
  }
 }
+// Prefer the detailed list, but support servers that only expose the short list.
 func List()([]Device,error){
+ devices,e:=list("host:devices-l")
+ if e==nil{return devices,nil}
+ return list("host:devices")
+}
+func list(service string)([]Device,error){
  c,e:=connect();if e!=nil{return nil,e};defer c.Close()
- if e=request(c,"host:devices-l");e!=nil{return nil,e}
+ if e=request(c,service);e!=nil{return nil,e}
  if e=status(c);e!=nil{return nil,e}
  body,e:=payload(c);if e!=nil{return nil,e}
  return parseDevices(body),nil
 }
-// AuthorizedCubic returns a uniquely identified, already authorized local
-// projector only. A server may also contain unrelated phones or emulators.
-func AuthorizedCubic(devices []Device)(Device,bool){
- var found Device
- n:=0
- for _,d:=range devices{if d.LocalCandidate()&&d.Cubic(){found=d;n++}}
- return found,n==1&&found.State=="device"
-}
-// RebootEFEX must only be invoked after explicit user confirmation. Refresh
-// the list and recheck identity; never select the first Android transport.
+// RebootEFEX uses the explicit serial selected by the user. The ADB server
+// enforces connectivity and authorization; no model or vendor filter applies.
 func RebootEFEX(serial string)(sent bool,err error){
- devs,e:=List();if e!=nil{return false,e}
- d,ok:=AuthorizedCubic(devs)
- if !ok||d.Serial!=serial{return false,fmt.Errorf("the authorized Cubic target is no longer unique")}
+ if serial==""{return false,fmt.Errorf("no ADB device selected")}
  c,e:=connect();if e!=nil{return false,e};defer c.Close()
- if e=request(c,"host:transport:"+d.Serial);e!=nil{return false,e}
- if e=status(c);e!=nil{return false,e}
- if e=request(c,"reboot:efex");e!=nil{return false,e}
+ return reboot(c,serial)
+}
+func reboot(c io.ReadWriter,serial string)(sent bool,err error){
+ if e:=request(c,"host:transport:"+serial);e!=nil{return false,e}
+ if e:=status(c);e!=nil{return false,e}
+ if e:=request(c,"reboot:efex");e!=nil{return false,e}
  return true,status(c)
 }

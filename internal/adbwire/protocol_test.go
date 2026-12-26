@@ -20,9 +20,15 @@ func TestRebootCubic(t *testing.T){
  p,e:=receive(&m.output);if e!=nil||p.cmd!=cnxn{t.Fatalf("bad connect %v",e)}
  p,e=receive(&m.output);if e!=nil||p.cmd!=open||string(p.data)!="reboot:efex\x00"{t.Fatalf("bad reboot packet %+v %v",p,e)}
 }
-func TestRejectOtherDevice(t *testing.T){
- m:=&transcript{};send(&m.input,packet{cnxn,version,maxData,[]byte(strings.ReplaceAll(banner,"Cubic","Phone"))})
- sent,e:=RebootEFEX(m,nil);if sent||e==nil||bytes.Contains(m.output.Bytes(),[]byte("reboot:efex")){t.Fatalf("unsafe reboot %v %v",sent,e)}
+func TestRebootWithoutModelFilter(t *testing.T){
+ for _,b:=range []string{"device::\x00",strings.ReplaceAll(banner,"Cubic","Other"),"device::ro.product.model=Cinemood-ONE;\x00"}{
+  m:=&transcript{};send(&m.input,packet{cnxn,version,maxData,[]byte(b)});send(&m.input,packet{okay,9,1,nil})
+  sent,e:=RebootEFEX(m,nil);if !sent||e!=nil||!bytes.Contains(m.output.Bytes(),[]byte("reboot:efex")){t.Fatalf("reboot failed: %v %v",sent,e)}
+ }
+}
+func TestAuthorizationRequired(t *testing.T){
+ m:=&transcript{};send(&m.input,packet{auth,1,0,bytes.Repeat([]byte{0x42},20)})
+ sent,e:=RebootEFEX(m,nil);if sent||e==nil||bytes.Contains(m.output.Bytes(),[]byte("reboot:efex")){t.Fatalf("authorization bypassed: %v %v",sent,e)}
 }
 func TestAuthorizationAndPublicKey(t *testing.T){
  k,e:=rsa.GenerateKey(rand.Reader,2048);if e!=nil{t.Fatal(e)}

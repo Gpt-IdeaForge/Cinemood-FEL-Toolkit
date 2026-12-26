@@ -24,8 +24,8 @@ Continuously detect device changes, without automatically rebooting or installin
 | Detected state / Состояние | Contextual actions and hints / Действия и рекомендации |
 |---|---|
 | Not connected / Не подключено | Connect USB, check cable, show physical FEL entry steps. / Подключить USB, проверить кабель, показать вход в FEL кнопками. |
-| ADB unauthorized/offline / ADB без авторизации или offline | Explain authorization/connectivity; never bypass authorization. / Показать рекомендации по авторизации и подключению, не обходить проверку. |
-| Authorized CINEMOOD ADB / Авторизованный ADB | Power off (if supported), reboot, reboot to FEL (`efex`, verified on PC_USER). / Выключить (если поддерживается), перезагрузить, перейти в FEL. |
+| ADB unauthorized/offline / ADB без авторизации или offline | Enable reboot and explain authorization/connectivity; never bypass authorization. / Кнопка перезагрузки доступна; показать рекомендации по авторизации и подключению, не обходить авторизацию. |
+| ADB connected / ADB подключён | Reboot to FEL (`efex`, verified on PC_USER) without model or vendor filtering. Power off and ordinary reboot are planned. / Перейти в FEL (`efex`, проверено на PC_USER) без фильтрации модели или производителя. Выключение и обычная перезагрузка запланированы. |
 | FEL USB ID detected, driver missing or access blocked / FEL обнаружен, драйвер отсутствует или нет доступа | Show driver status, Windows hardware ID, open driver guide; recheck automatically. / Показать статус драйвера и USB ID, открыть инструкцию; автоматически повторять проверку. |
 | FEL responsive, unsupported chip / FEL отвечает, но процессор не поддерживается | Display chip and explain incompatibility. Do not dispatch board-specific commands. / Показать процессор, объяснить несовместимость, не отправлять команды к плате. |
 | Verified A33 FEL session / FEL A33 проверен | Show processor, USB identity and status; enable **Next / Далее**. Explicitly confirm CINEMOOD board support before using a board-specific payload. / Показать процессор, USB ID и статус; открыть «Далее». Перед загрузкой кода для конкретной платы убедиться в её совместимости. |
@@ -33,7 +33,7 @@ Continuously detect device changes, without automatically rebooting or installin
 
 **Next / Далее** is disabled unless the selected FEL session responds to a supported chip identification request. No card needs to be present to reach this state; storage operations must separately verify card readiness.
 
-**Preview scope:** USB-level ADB detection and user-confirmed, authorized Cubic reboot via either native WinUSB ADB or an existing local ADB server. Multiple FEL devices must be disconnected until a selector is added. A33 detection does not verify the CINEMOOD board. / **Ограничения preview:** определяется USB-интерфейс ADB; доступна перезагрузка авторизованного Cubic после подтверждения пользователя через собственный WinUSB-транспорт ADB или уже запущенный локальный ADB-сервер. При нескольких FEL-устройствах пока нужно отключить лишние. Проверка A33 не подтверждает модель платы CINEMOOD.
+**Preview scope:** USB-level ADB detection and user-confirmed ADB reboot without a model filter via either native WinUSB ADB or an existing local ADB server. Multiple FEL devices must be disconnected until a selector is added. A33 detection does not verify the CINEMOOD board. / **Ограничения preview:** определяется USB-интерфейс ADB; доступна перезагрузка ADB-устройства после подтверждения пользователя без фильтрации модели через собственный WinUSB-транспорт ADB или уже запущенный локальный ADB-сервер. При нескольких FEL-устройствах пока нужно отключить лишние. Проверка A33 не подтверждает модель платы CINEMOOD.
 
 ## Screen 2 — Operations / Экран 2 — Операции
 
