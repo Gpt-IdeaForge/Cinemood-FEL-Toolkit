@@ -69,14 +69,14 @@ var fields=[]field{
  {0x01c202c0,gateBit,gateBit},
  {0x01c20090,0xffffffff,0x8002000e},
 }
-func Probe(b Bus)(Result,error){return probe(b,nil)}
+func Probe(b Bus)(Result,error){return probeCard(b,nil)}
 // Handoff leaves the verified card selected at a conservative 1-bit clock
 // only after the terminal execution command was dispatched.
 func Handoff(b Bus,launch func(Result)(bool,error))(Result,error){
  if launch==nil{return Result{},fmt.Errorf("missing USB storage launcher")}
- return probe(b,launch)
+ return probeCard(b,launch)
 }
-func probe(b Bus,launch func(Result)(bool,error))(r Result,err error){
+func probeCard(b Bus,launch func(Result)(bool,error))(r Result,err error){
  code,e:=base64.StdEncoding.DecodeString(probe);if e!=nil{return r,e}
  var old [7]uint32
  for i,f:=range fields{old[i],e=b.Read32(f.addr);if e!=nil{return r,e}}
