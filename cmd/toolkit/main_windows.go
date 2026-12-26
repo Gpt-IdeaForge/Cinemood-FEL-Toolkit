@@ -357,7 +357,10 @@ func tick(){
   rebootPending=false
   if r.sent{transitionUntil=time.Now().Add(15*time.Second)}
   if r.err!=nil&&!r.sent{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(r.err.Error()))),uintptr(unsafe.Pointer(w(tr("Команда не отправлена","Command not sent")))),0x30)}
-  if r.err!=nil&&r.sent{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Команда отправлена, но подтверждение не получено. Проверяем состояние USB.\r\n","Command sent, but acknowledgment was not received. Checking USB state.\r\n")+r.err.Error())),uintptr(unsafe.Pointer(w(windowTitle))),0x30)}
+  if r.err!=nil&&r.sent{
+   note:=tr("Команда отправлена, но подтверждение не получено. Проверяем состояние USB.\r\n","Command sent, but acknowledgment was not received. Checking USB state.\r\n")+r.err.Error()
+   msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(note))),uintptr(unsafe.Pointer(w(windowTitle))),0x30)
+  }
   if !busy{startScan(false)}
   render()
  default:
