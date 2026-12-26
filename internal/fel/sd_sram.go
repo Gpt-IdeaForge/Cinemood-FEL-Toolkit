@@ -16,7 +16,7 @@ func(m *MMIO) RunSDProbe(code []byte)([]byte,error){
 }
 
 // RunSDExtra uses the same verified SRAM range, with a limited config record
-// and measures the entire native EXECUTE transaction (not the upload/restore).
+// and measures EXECUTE through the confirmed completion read (not upload/restore).
 func(m *MMIO) RunSDExtra(code []byte,mode,rca,lba,length uint32)([]byte,time.Duration,error){
  if mode>2||rca==0||rca&0xffff!=0||mode==1&&(length==0||length>0x200000||length&3!=0||uint64(lba)+(uint64(length)+511)/512>1<<32){
   return nil,0,fmt.Errorf("invalid SD diagnostic parameters")
@@ -52,11 +52,13 @@ func(m *MMIO) runSDHelper(code,config []byte)(result []byte,elapsed time.Duratio
  if !bytes.Equal(got,image){return nil,0,fmt.Errorf("SD helper verification mismatch")}
  start:=time.Now()
  if _,e=execute(m.rw,address);e!=nil{m.failed=true;return nil,0,fmt.Errorf("SD helper execution: %w",e)}
- elapsed=time.Since(start)
  result,e=readMemory(m.rw,address+offset,size-offset)
  if e!=nil{m.failed=true;return nil,0,e}
  if len(result)<4||!bytes.Equal(result[:4],[]byte{0x33,0x52,0x44,0x53}){
   m.failed=true;return nil,0,fmt.Errorf("SD helper completion not confirmed; reconnect device")
  }
+ // BootROM acknowledges EXEC before the ARM helper finishes. The next
+ // memory read returns the verified completion record only after execution.
+ elapsed=time.Since(start)
  return result,elapsed,nil
 }

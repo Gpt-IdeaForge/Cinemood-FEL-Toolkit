@@ -5,6 +5,7 @@ import (
  "encoding/binary"
  _ "embed"
  "fmt"
+ "hash/crc32"
  "time"
 )
 
@@ -28,7 +29,7 @@ type BootInfo struct{
 type Speed struct{
  Hz,Width,Bytes uint32
  Elapsed time.Duration
- Sum uint32
+ Sum,FirstCRC uint32
 }
 func(s Speed) KBps()float64{
  if s.Elapsed<=0{return 0}
@@ -42,6 +43,7 @@ type extraResult struct{
  status,command,blocks,response,irq,lastBytes,sum,cardStatus,valid uint32
  scr [8]byte
  ssr [64]byte
+ first [512]byte
 }
 func parseExtra(b []byte)(extraResult,error){
  var r extraResult
@@ -49,7 +51,7 @@ func parseExtra(b []byte)(extraResult,error){
  w:=func(off int)uint32{return binary.LittleEndian.Uint32(b[off:])}
  r.status=w(4);r.command=w(8);r.blocks=w(12);r.response=w(16);r.irq=w(20);r.lastBytes=w(24);r.sum=w(28);r.cardStatus=w(32);r.valid=w(36)
  if r.status>14||r.valid&^15!=0||r.lastBytes>512||r.blocks>4096{return r,fmt.Errorf("inconsistent extended SD result")}
- copy(r.scr[:],b[0x100:0x108]);copy(r.ssr[:],b[0x110:0x150])
+ copy(r.scr[:],b[0x100:0x108]);copy(r.ssr[:],b[0x110:0x150]);copy(r.first[:],b[0x300:0x500])
  return r,nil
 }
 
@@ -99,6 +101,26 @@ func(b *BootInfo) verify(sum uint32){
  b.Checked=true;b.Calculated=sum-b.Stored+bootStamp;b.Valid=b.Stored==b.Calculated
 }
 
+// Reject impossible transfer speeds instead of presenting a bogus benchmark.
+func checkSpeedTiming(hz,width,n uint32,t time.Duration)error{
+ if t<=0||hz==0||(width!=1&&width!=4)||n==0{return fmt.Errorf("invalid benchmark duration or configuration")}
+ // Allow a small oscillator/host measurement tolerance only.
+ maxBytesPerSecond:=float64(hz)*float64(width)/8
+ if float64(n)/t.Seconds()>maxBytesPerSecond*1.02{
+  return fmt.Errorf("invalid benchmark timing: %d bytes in %.6f s exceeds nominal SD bus limit %.0f bytes/s",n,t.Seconds(),maxBytesPerSecond)
+ }
+ return nil
+}
+func firstSectorCRC(r *Result,lba uint32,data []byte)(uint32,error){
+ got:=crc32.ChecksumIEEE(data)
+ for _,s:=range r.Sectors{
+  if s.LBA==lba{
+   if s.CRC32!=got{return got,fmt.Errorf("readback CRC32 mismatch at LBA %d: expected %08X, got %08X",lba,s.CRC32,got)}
+   return got,nil
+  }
+ }
+ return got,fmt.Errorf("no reference CRC32 for LBA %d",lba)
+}
 func extend(r *Result,b extraBus,changeClock func(uint32)error)error{
  code,e:=base64.StdEncoding.DecodeString(detailCode);if e!=nil{return e}
  rca:=r.RCA&0xffff0000
@@ -125,14 +147,16 @@ func extend(r *Result,b extraBus,changeClock func(uint32)error)error{
  if r.Boot.eligible(r.Capacity){
   x,_,e=exec("boot0",1,16,r.Boot.Length);if e!=nil{return e}
   if r.ExtraFailure!=nil{return nil}
+  if _,e=firstSectorCRC(r,16,x.first[:]);e!=nil{return e}
   r.Boot.verify(x.sum)
  }
  benchmark:=func(hz,width,n uint32)error{
-  if uint64(2048)*512+uint64(n)>r.Capacity{return fmt.Errorf("benchmark outside advertised capacity")}
-  x,t,e:=exec("benchmark",1,2048,n);if e!=nil{return e}
+  if uint64(n)>r.Capacity{return fmt.Errorf("benchmark outside advertised capacity")}
+  x,t,e:=exec("benchmark",1,0,n);if e!=nil{return e}
   if r.ExtraFailure!=nil{return nil}
-  if t<=0{return fmt.Errorf("invalid benchmark duration")}
-  r.Speeds=append(r.Speeds,Speed{hz,width,n,t,x.sum})
+  crc,e:=firstSectorCRC(r,0,x.first[:]);if e!=nil{return e}
+  if e=checkSpeedTiming(hz,width,n,t);e!=nil{return e}
+  r.Speeds=append(r.Speeds,Speed{Hz:hz,Width:width,Bytes:n,Elapsed:t,Sum:x.sum,FirstCRC:crc})
   return nil
  }
  // First one-bit low-speed baseline. The test only returns length and sum,

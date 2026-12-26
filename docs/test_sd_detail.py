@@ -5,9 +5,9 @@ code=base64.b64decode((P.parent/'internal'/'sd'/'detail.b64').read_bytes())
 ins=dict(zip(range(0x2000,0x2000+len(code),4),struct.unpack('<'+'I'*(len(code)//4),code)))
 MASK=0xffffffff
 BASE=0x01c11000
-def run(mode, length=0, fault=None):
+def run(mode, length=0, fault=None, start=16):
     r=[0]*16; r[13]=0x5b00; r[14]=0xdeadbee0; pc=0x2000
-    z=c=False; mem={0x26c0:mode,0x26c4:0x13880000,0x26c8:16,0x26cc:length}; irq=resp=arg=0;cmds=[];fifo=0;last=0;n=0
+    z=c=False; mem={0x26c0:mode,0x26c4:0x13880000,0x26c8:start,0x26cc:length}; irq=resp=arg=0;cmds=[];fifo=0;last=0;n=0
     def load(a):
         nonlocal fifo,irq
         if a==BASE+0x38:
@@ -32,8 +32,8 @@ def run(mode, length=0, fault=None):
             elif last==6:assert arg==2;resp=0x900
             else:
                 n=mem[BASE+0x14]
-                assert (last==51 and arg==0 and n==8) or (last==13 and arg==0 and n==64) or (last==17 and arg>=16 and n==512)
-                resp=0x40000900 if fault=='r1' or (fault=='second' and arg==17) else 0x900
+                assert (last==51 and arg==0 and n==8) or (last==13 and arg==0 and n==64) or (last==17 and arg>=start and n==512)
+                resp=0x40000900 if fault=='r1' or (fault=='second' and arg==start+1) else 0x900
             if fault=='cmd' and last==13:irq=0
             return
         if a in (BASE,BASE+0x10,BASE+0x14,BASE+0xc):
@@ -45,7 +45,7 @@ def run(mode, length=0, fault=None):
         if pc==0xdeadbee0:break
         op=ins[pc]; cond=op>>28
         # The bounded decrement-only delay loop is safe to fast-forward.
-        if op==0xe2533001 and (fault=='fifo' and pc==0x2310 or fault=='done' and pc==0x233c or fault=='cmd' and last==13):
+        if op==0xe2533001 and (fault=='fifo' and pc==0x2340 or fault=='done' and pc==0x236c or fault=='cmd' and last==13):
             assert op==0xe2533001
             r[3]=1
         nxt=pc+4
@@ -111,8 +111,9 @@ def run(mode, length=0, fault=None):
     if status==0 and mode==2:
         assert mem[0x2624]==8 and mem[BASE+0xc]==1 and [a&63 for a,b in cmds]==[55,6]
     if status==0 and mode==1:
-        assert mem[0x260c]==(length+511)//512 and mem[0x261c]==sum(range(16*128,16*128+length//4))&MASK
-        assert [b for a,b in cmds]==list(range(16,16+(length+511)//512))
+        assert mem[0x260c]==(length+511)//512 and mem[0x261c]==sum(range(start*128,start*128+length//4))&MASK
+        assert [b for a,b in cmds]==list(range(start,start+(length+511)//512))
+        assert [mem[0x2900+i*4] for i in range(128)]==list(range(start*128,(start+1)*128))
     if fault=='second':
         assert mem[0x260c]==1 and len(cmds)==2
     return status
@@ -130,3 +131,5 @@ assert run(1,512,'fifo')==11
 assert run(1,512,'done')==12
 assert run(1,512,'irq')==13
 assert run(0,fault='cmd')==2
+
+assert run(1,1024,start=0)==0

@@ -184,11 +184,11 @@ func formatExtended(b *strings.Builder,r sd.Result){
   }else{line("Сумма не проверена (длина вне безопасного диапазона или прерван тест).","Checksum not checked (length outside safe range or test stopped).")}
  }else if len(r.Sectors)>=2{line("eGON.BT0 на LBA 16 не найден.","eGON.BT0 not found at LBA 16.")}
  if len(r.Speeds)>0{
-  line("\r\nСкорость чтения (CMD17, нативный PIO)","\r\nRead speed (CMD17, native PIO)")
+  line("\r\nСкорость чтения (CMD17, PIO, начиная с LBA 0)","\r\nRead speed (CMD17, PIO, starting at LBA 0)")
   for _,s:=range r.Speeds{
-   line("%.3f МГц | %d бит | %d КиБ | %.3f с | %.1f КБ/с (%.3f МБ/с) | SUM %08X","%.3f MHz | %d bit | %d KiB | %.3f s | %.1f KB/s (%.3f MB/s) | SUM %08X",float64(s.Hz)/1e6,s.Width,s.Bytes/1024,s.Elapsed.Seconds(),s.KBps(),s.KBps()/1000,s.Sum)
+   line("%.3f МГц | %d бит | %d КиБ | %.3f с | %.1f КБ/с (%.3f МБ/с) | SUM %08X | CRC32 LBA 0: %08X","%.3f MHz | %d bit | %d KiB | %.3f s | %.1f KB/s (%.3f MB/s) | SUM %08X | CRC32 LBA 0: %08X",float64(s.Hz)/1e6,s.Width,s.Bytes/1024,s.Elapsed.Seconds(),s.KBps(),s.KBps()/1000,s.Sum,s.FirstCRC)
   }
-  line("Измерено время команды FEL EXEC, без передачи полного массива в ПК.","Measured FEL EXEC time, without transferring the full data array to PC.")
+  line("Время от FEL EXEC до получения подтверждённого результата; включает обмен USB, без передачи всего массива в ПК.","Time from FEL EXEC to verified completion; includes USB overhead, without transferring the full data array to PC.")
   if r.SpeedMismatch{line("ВНИМАНИЕ: суммы одинаковых диапазонов при разных частотах различаются.","WARNING: sums differ for the same range at different clock rates.")}
  }
  if f:=r.ExtraFailure;f!=nil{

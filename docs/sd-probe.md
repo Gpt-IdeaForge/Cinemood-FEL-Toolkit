@@ -23,3 +23,7 @@ Mode 0: CMD13, ACMD51 (SCR), ACMD13 (SD Status). Mode 1: bounded read-only seque
 Host validates boot0 header length and additive checksum (stamp 0x5F0A6C39), compares two read-speed samples, restores SRAM and controller state on healthy FEL. The next card initialization resets card protocol state. / Хост проверяет длину boot0 и аддитивную сумму (штамп 0x5F0A6C39), сравнивает два измерения скорости, восстанавливает SRAM и контроллер при исправном FEL. Следующая инициализация карты сбрасывает состояние протокола.
 
 Run / запуск проверки: `python docs/test_sd_detail.py`. Model tests verify the embedded code; hardware verification is pending. / Модель проверяет встроенный код; проверка на реальной плате ещё требуется.
+
+### v0.2.3 timing and validation / Измерение времени и проверка
+
+BootROM can acknowledge EXECUTE before the helper finishes. Measure until the verified result has been read, not only the EXEC status. First sector of mode 1 is copied to SRAM 0x2900 for comparison with the initial probe CRC32. Benchmark starts at LBA 0 and rejects above-bus-limit rates. / BootROM может подтвердить EXECUTE раньше окончания работы помощника. Измеряется время до чтения подтверждённого результата, а не только статуса EXEC. Первый сектор режима 1 копируется в SRAM 0x2900 для сравнения с CRC32 первоначального чтения. Тест начинается с LBA 0, скорости выше предела шины отклоняются.

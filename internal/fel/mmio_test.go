@@ -4,6 +4,7 @@ import (
  "bytes"
  "encoding/binary"
  "testing"
+ "time"
 )
 
 func ackBytes()[]byte{return unhex("41575553000000000000000000")}
@@ -88,4 +89,32 @@ func TestSDExtraParametersAndScopedRestore(t *testing.T){
  if got,elapsed,e:=s.RunSDExtra(code,1,0x13880000,2048,1024);e!=nil||elapsed<0||!bytes.Equal(got,result)||m.input.Len()!=0{t.Fatalf("SD extra execution: %v",e)}
  n:=m.output.Len()
  if _,_,e:=s.RunSDExtra(code,1,0x13880000,0xffffffff,1024);e==nil||n!=m.output.Len(){t.Fatal("overflowing read accepted")}
+}
+
+// Simulate BootROM acknowledging EXEC immediately but blocking the next
+// response while the ARM helper runs. Only completion-inclusive timing works.
+type delayedResultMock struct{
+ *mock
+ remaining int
+ delayed bool
+}
+func(m *delayedResultMock)Read(b []byte)(int,error){
+ if !m.delayed&&m.input.Len()<=m.remaining{
+  m.delayed=true
+  time.Sleep(30*time.Millisecond)
+ }
+ return m.mock.Read(b)
+}
+func TestSDTimingIncludesResultRead(t *testing.T){
+ old:=make([]byte,0xd00)
+ code:=[]byte{1,2,3,4}
+ image:=make([]byte,0xd00);copy(image,code)
+ for i,v:=range []uint32{1,0x13880000,0,512}{binary.LittleEndian.PutUint32(image[0x6c0+4*i:],v)}
+ result:=make([]byte,0x700);copy(result,[]byte{0x33,0x52,0x44,0x53})
+ tail:=bytes.Join([][]byte{readReply(result),writeReply(),readReply(old)},nil)
+ input:=bytes.Join([][]byte{readReply(old),writeReply(),readReply(image),exeReply(),tail},nil)
+ m:=&delayedResultMock{mock:&mock{input:bytes.NewReader(input)},remaining:len(tail)}
+ s:=&MMIO{rw:m}
+ _,elapsed,e:=s.RunSDExtra(code,1,0x13880000,0,512)
+ if e!=nil||!m.delayed||elapsed<30*time.Millisecond{t.Fatalf("helper wait excluded: %v, %v",elapsed,e)}
 }

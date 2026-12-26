@@ -137,6 +137,21 @@ sram_probe:
 .Lc10:
     cmp r2,#0
     bne .Lfinish
+    /* Preserve the first complete sector for independent host CRC32. */
+    ldr r0,[r5,#12]
+    cmp r0,#0
+    bne .Lsum_init
+    movw r10,#0x2700
+    movw r11,#0x2900
+    mov r3,#128
+.Lfirst:
+    ldr r0,[r10]
+    str r0,[r11]
+    add r10,r10,#4
+    add r11,r11,#4
+    subs r3,r3,#1
+    bne .Lfirst
+.Lsum_init:
     /* Sum only the requested bytes, not padding after the boot image. */
     ldr r7,[r5,#44]
     mov r6,#512
