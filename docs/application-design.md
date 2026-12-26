@@ -1,6 +1,6 @@
 # Application design / Концепция приложения
 
-Status: connection-screen preview implemented; physical testing pending. / Статус: реализован предварительный экран подключения; проверка на реальном устройстве впереди.
+Status: connection and all three power operations confirmed by the user on real hardware in v0.1.5. v0.1.6 updates the interface; SD operations are next. / Статус: подключение и все три операции управления питанием подтверждены пользователем на реальном устройстве в v0.1.5. v0.1.6 обновляет интерфейс; далее — операции с SD.
 
 ## Product goals / Цели
 
@@ -69,7 +69,7 @@ Keep progress status and diagnostics visible during work; prevent simultaneous c
 - [x] Three FEL entry methods tested on the target CINEMOOD IVI / Три метода входа проверены.
 - [x] Windows preparation guide / Инструкция для Windows.
 - [x] Select language/toolkit, implement native connection screen and protocol tests / Выбрать стек, реализовать экран подключения и тесты протокола.
-- [ ] Build and verify the preview on physical Windows/CINEMOOD hardware / Собрать и проверить preview на реальной системе Windows и CINEMOOD.
+- [x] Connection and power operations tested by the user on physical Windows/CINEMOOD hardware (v0.1.5) / Подключение и управление питанием проверены пользователем на реальной системе Windows и CINEMOOD (v0.1.5).
 - [ ] Verify read-only single-sector access with a good SD card / Проверить посекторное чтение исправной карты.
 - [ ] Verify RAM-only boot and read-only USB storage on target hardware / Проверить загрузку из RAM и подключение диска только для чтения.
 - [ ] Full backup, verification and error handling / Полное резервное копирование, верификация и обработка ошибок.

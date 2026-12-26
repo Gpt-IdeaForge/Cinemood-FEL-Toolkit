@@ -121,9 +121,6 @@ func button(name string,id,x,y,ww,hh int){
 func link(name string,id,x,y,ww,hh int){
  add(name,"BUTTON",0x00010000|0x0000000b,id,x,y,ww,hh,linkFont)
 }
-func place(name string,x,y,ww,hh int){
- move.Call(controls[name],uintptr(px(x)),uintptr(px(y)),uintptr(px(ww)),uintptr(px(hh)),1)
-}
 func add(name,kind string,style uintptr,id,x,y,ww,hh int,f uintptr){
  h,_,_:=create.Call(0,uintptr(unsafe.Pointer(w(kind))),uintptr(unsafe.Pointer(w(""))),0x50000000|style,uintptr(px(x)),uintptr(px(y)),uintptr(px(ww)),uintptr(px(hh)),mainWindow,uintptr(id),instance,0)
  controls[name]=h
@@ -136,26 +133,29 @@ func makeFont(size,weight int,underline uintptr)uintptr{
  h,_,_:=createFont.Call(uintptr(-px(size)),0,0,0,uintptr(weight),0,underline,0,1,0,0,5,0,uintptr(unsafe.Pointer(w("Segoe UI"))));return h
 }
 func initUI(){
- label("status",26,24,638,34,statusFont)
- link("lang",idLang,678,23,105,34)
- label("detail",27,67,756,68,font)
- label("rule1",26,145,756,1,smallFont)
- label("instructions",27,169,756,29,titleFont)
- link("recommendationLink",idLink,27,209,740,29)
- button("reboot",idReboot,27,207,259,40)
- button("monitor",idMonitor,27,207,272,40)
- button("poweroff",idPowerOff,311,207,224,40)
- button("restart",idRestart,547,207,235,40)
- label("body",27,244,756,180,font)
- add("powerlog","EDIT",0x00a10844,0,27,351,756,70,smallFont) // read-only scrollable sample history
- button("next",idNext,641,433,141,39)
- link("back",idBack,27,433,120,39)
- label("rule2",26,488,756,1,smallFont)
- // Both user-provided artwork files are built into accessible clickable
- // owner-drawn buttons. Clicking either icon or caption opens its website.
- add("ifbrand","BUTTON",0x0001000b,idLogo,26,493,177,49,brandFont)
- add("chatbrand","BUTTON",0x0001000b,idChatLogo,226,493,177,49,brandFont)
- label("version",692,509,94,25,smallFont)
+ // Create controls without hard-coded coordinates. layoutUI assigns their
+ // final positions from the actual client area and the current dialog font.
+ label("status",0,0,1,1,statusFont)
+ link("lang",idLang,0,0,1,1)
+ label("detail",0,0,1,1,font)
+ add("detailScroll","EDIT",0x00a10844,0,0,0,1,1,font)
+ label("rule1",0,0,1,1,font)
+ label("instructions",0,0,1,1,titleFont)
+ link("recommendationLink",idLink,0,0,1,1)
+ button("reboot",idReboot,0,0,1,1)
+ button("monitor",idMonitor,0,0,1,1)
+ button("poweroff",idPowerOff,0,0,1,1)
+ button("restart",idRestart,0,0,1,1)
+ label("body",0,0,1,1,font)
+ add("bodyScroll","EDIT",0x00a10844,0,0,0,1,1,font)
+ add("powerlog","EDIT",0x00a10844,0,0,0,1,1,font)
+ button("next",idNext,0,0,1,1)
+ link("back",idBack,0,0,1,1)
+ label("rule2",0,0,1,1,font)
+ add("ifbrand","BUTTON",0x0001000b,idLogo,0,0,1,1,brandFont)
+ add("chatbrand","BUTTON",0x0001000b,idChatLogo,0,0,1,1,brandFont)
+ label("version",0,0,1,1,font)
+ uiReady=true
  render()
  startScan(false)
  setTimer.Call(mainWindow,1,500,0)
@@ -312,13 +312,10 @@ func render(){
    send.Call(controls["powerlog"],0xb1,end,end) // EM_SETSEL
    send.Call(controls["powerlog"],0xb7,0,0) // EM_SCROLLCARET
   }
-  place("body",27,263,756,86)
- }else if page==2{place("body",27,266,756,153)}else if v.adbAction&&v.linkURL!=""{
-  place("recommendationLink",27,251,740,29);place("body",27,287,756,132)
- }else{
-  place("recommendationLink",27,209,740,29)
-  if v.adbAction{place("body",27,260,756,159)}else if v.linkURL!=""{place("body",27,243,756,174)}else{place("body",27,210,756,207)}
  }
+ renderedView=v
+ renderedLog=showLog
+ layoutUI()
 }
 
 func deviceDetail(ds []winusb.Device) string{
@@ -476,6 +473,16 @@ func openURL(url string){
 }
 func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
  switch m{
+ case 0x24: // WM_GETMINMAXINFO
+  info:=(*minMaxInfo)(*(*unsafe.Pointer)(unsafe.Pointer(&lp)))
+  if info!=nil{
+   minSize:=clientSize(650,470)
+   info.MinTrackSize=point{minSize.Right-minSize.Left,minSize.Bottom-minSize.Top}
+  }
+  return 0
+ case 0x05: // WM_SIZE
+  if wp!=1{layoutUI()}
+  return 0
  case wmClose:
   if powerKind!=""{
    if powerKind=="monitor"{
@@ -545,7 +552,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   if item!=nil&&(item.CtlID==idLang||item.CtlID==idLink||item.CtlID==idBack){
    fillRect.Call(item.HDC,uintptr(unsafe.Pointer(&item.Rect)),whiteBrush)
    setBkMode.Call(item.HDC,1)
-   setTextColor.Call(item.HDC,rgb(27,88,157))
+   if item.ItemState&4!=0{setTextColor.Call(item.HDC,rgb(128,128,128))}else{setTextColor.Call(item.HDC,rgb(27,88,157))}
    old,_,_:=selectObject.Call(item.HDC,linkFont)
    buf:=make([]uint16,768)
    n,_,_:=user.NewProc("GetWindowTextW").Call(item.Hwnd,uintptr(unsafe.Pointer(&buf[0])),uintptr(len(buf)))
@@ -583,8 +590,7 @@ func main(){
  whiteBrush,_,_=createBrush.Call(rgb(255,255,255))
  loadLogo()
  ruleBrush,_,_=createBrush.Call(rgb(222,229,236))
- font=makeFont(17,400,0);smallFont=makeFont(14,400,0);titleFont=makeFont(20,600,0);statusFont=makeFont(23,600,0)
- linkFont=makeFont(16,400,1);brandFont=makeFont(17,600,0)
+ initDialogFonts()
  handCursor,_,_=loadCursor.Call(0,32649)
  cursor,_,_:=loadCursor.Call(0,32512)
  icon,_,_:=loadIcon.Call(0,32512)
@@ -593,9 +599,8 @@ func main(){
  wc.Size=uint32(unsafe.Sizeof(wc))
  r,_,_:=reg.Call(uintptr(unsafe.Pointer(&wc)))
  if r==0{msgBox.Call(0,uintptr(unsafe.Pointer(w("Cannot register window"))),uintptr(unsafe.Pointer(w(windowTitle))),16);return}
- const style=0x00CA0000 // caption, system menu, minimize box; fixed logical layout
- bounds:=rectangle{Right:int32(px(814)),Bottom:int32(px(546))}
- rect.Call(uintptr(unsafe.Pointer(&bounds)),style,0,0)
+ const style=windowStyle
+ bounds:=clientSize(740,500)
  mainWindow,_,_=create.Call(0,uintptr(unsafe.Pointer(name)),uintptr(unsafe.Pointer(w(windowTitle))),style,0x80000000,0x80000000,uintptr(bounds.Right-bounds.Left),uintptr(bounds.Bottom-bounds.Top),0,0,instance,0)
  if mainWindow==0{msgBox.Call(0,uintptr(unsafe.Pointer(w("Cannot create window"))),uintptr(unsafe.Pointer(w(windowTitle))),16);return}
  initUI()

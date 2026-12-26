@@ -42,9 +42,9 @@ func decodeLogo(encoded string)brandImage{
 func loadLogo(){ideaLogo=decodeLogo(logoBase64);chatLogo=decodeLogo(chatBase64)}
 func paintBrand(dc uintptr,rect rectangle,img brandImage,name string,focused bool){
  fillRect.Call(dc,uintptr(unsafe.Pointer(&rect)),whiteBrush)
- size:=int32(px(40))
+ size:=int32(units(27,layoutDPI))
  top:=rect.Top+(rect.Bottom-rect.Top-size)/2
- left:=rect.Left+int32(px(3))
+ left:=rect.Left+int32(units(3,layoutDPI))
  if len(img.pixels)>0{
   h:=bitmapHeader{Size:40,Width:int32(img.width),Height:-int32(img.height),Planes:1,Bits:32}
   gdi.NewProc("SetStretchBltMode").Call(dc,4)
@@ -53,7 +53,7 @@ func paintBrand(dc uintptr,rect rectangle,img brandImage,name string,focused boo
  old,_,_:=selectObject.Call(dc,brandFont)
  setBkMode.Call(dc,1)
  setTextColor.Call(dc,rgb(30,46,61))
- labelRect:=rect;labelRect.Left=left+size+int32(px(7))
+ labelRect:=rect;labelRect.Left=left+size+int32(units(7,layoutDPI))
  drawText.Call(dc,uintptr(unsafe.Pointer(w(name))),^uintptr(0),uintptr(unsafe.Pointer(&labelRect)),0x20|0x4|0x800)
  selectObject.Call(dc,old)
  if focused{drawFocus.Call(dc,uintptr(unsafe.Pointer(&rect)))}

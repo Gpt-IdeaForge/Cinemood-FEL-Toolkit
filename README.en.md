@@ -4,7 +4,7 @@
 
 An independent diagnostic and recovery tool for CINEMOOD IVI projectors with an Allwinner A33 and internal microSD storage.
 
-**Status: v0.1.5 preview.** The first wizard screen is implemented: USB detection, WinUSB verification and FEL version query. The second screen includes power monitoring, PMIC shutdown and A33 watchdog reboot. The new built-in operations require testing on the physical projector. SD image backup and restoration and USB Mass Storage are not available yet. ADB FEL entry is implemented directly through WinUSB or an already-running local ADB server. The reboot button is available whenever an ADB device is detected, without model or manufacturer checks. The command is sent after user confirmation; normal ADB authorization remains in effect.
+**Status: v0.1.6 preview.** The first wizard screen is implemented: USB detection, WinUSB verification and FEL version query. The second screen includes power monitoring, PMIC shutdown and A33 watchdog reboot. All three operations were confirmed by the user on a physical CINEMOOD IVI in v0.1.5. v0.1.6 introduces updated layout and the Windows system dialog font; the window is resizable. SD image backup and restoration and USB Mass Storage are not available yet. ADB FEL entry is implemented directly through WinUSB or an already-running local ADB server. The reboot button is available whenever an ADB device is detected, without model or manufacturer checks. The command is sent after user confirmation; normal ADB authorization remains in effect.
 
 ## 1. What is FEL?
 
@@ -80,7 +80,7 @@ Do not replace ADB, hub, keyboard or card reader drivers. Do not disable driver-
 ## 5. First launch
 
 - Download the versioned Windows x64 EXE from [Releases](https://github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/releases). A SHA-256 checksum is published alongside it.
-- Run `Cinemood-FEL-Toolkit-v0.1.5-x64.exe` directly, without extraction. Go, .NET, Python, libusb, sunxi-fel and ADB are not required for FEL. The EXE is currently unsigned.
+- Run `Cinemood-FEL-Toolkit-v0.1.6-x64.exe` directly, without extraction. Go, .NET, Python, libusb, sunxi-fel and ADB are not required for FEL. The EXE is currently unsigned.
 - The first screen automatically checks USB; the En / Ru switch changes language without restarting. The status appears at the top, with relevant recommendations below. Guide and Zadig links are clickable, with no manual check button.
 - Possible states: device not connected; ADB connected, without a working driver, authorization required or offline; unidentified USB device with a problem; FEL without WinUSB; FEL with driver but no response; multiple FEL devices; unsupported processor; verified A33 FEL. USB identification does not confirm the projector model. For an unidentified device, check the hardware IDs; do not install WinUSB on arbitrary devices.
 - If FEL responds, the application displays USB ID, driver, SoC, protocol version and scratchpad. Next is enabled only after successful A33 verification. When ADB is connected, the Reboot into FEL button is shown. The application uses an already-authorized local ADB server or its own USB ADB transport with a working WinUSB driver. With a direct connection, Android may request authorization of a new key: approve it on the projector. The Toolkit key is created only when authorization is requested and stored in the user's Cinemood-FEL-Toolkit configuration directory; adb.exe keys are not read. The button is enabled in all detected ADB states, including offline, missing authorization and driver errors; connection errors are shown when the command is attempted. With several devices, choose the intended target in the dialog. The `efex` command is firmware-specific, so select your projector. The IdeaForge and ChatGPT logos open their respective websites.
@@ -114,9 +114,11 @@ These commands target Windows x64. Protocol tests use simulated USB, so they do 
 
 ## 7. What's next
 
-- Test built-in power management and ADB transport on the projector.
-- SD image reading and backup, guarded restoration, USB Mass Storage.
-- Card diagnostics and extended battery diagnostics.
+- Power management was confirmed on the projector; the next stage is SD diagnostics in FEL.
+- SD diagnostics: initialization, CID/CSD, capacity and read-only test sectors.
+- SD image backup with progress, error handling and SHA-256.
+- Guarded image restoration after verifying backup on a spare card.
+- USB Mass Storage (read-only first) and extended battery diagnostics.
 
 FEL is the initial control channel. Fast SD access will require verified RAM code or another verified transport. Image writing will only be enabled after testing and implementation of safeguards.
 

@@ -1,0 +1,75 @@
+package main
+
+import (
+ "fmt"
+ "testing"
+ "unsafe"
+)
+
+func checkLayout(t *testing.T,s layoutSpec){
+ t.Helper()
+ plan:=makeLayout(s)
+ for name,a:=range plan{
+  if a.x<0||a.y<0||a.w<=0||a.h<=0||a.x+a.w>s.width||a.y+a.h>s.height{
+   t.Fatalf("%s outside client: %+v in %dx%d",name,a,s.width,s.height)
+  }
+  for other,b:=range plan{
+   if name>=other{continue}
+   if a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h{
+    t.Fatalf("overlap %s %+v and %s %+v",name,a,other,b)
+   }
+  }
+ }
+ if s.log{
+  a,b:=plan["body"],plan["powerlog"]
+  if b.y-a.y-a.h<units(9,s.dpi){t.Fatal("missing gap between summary and journal")}
+ }
+}
+func TestLayoutAtMultipleDPIAndWindowSizes(t *testing.T){
+ for _,dpi:=range []int{96,120,144,192,240,288}{
+  for _,size:=range [][2]int{{650,470},{740,500},{950,700}}{
+   for _,mode:=range []struct{ops,adb,link,log bool}{
+    {},{false,false,true,false},{false,true,false,false},{false,true,true,false},{true,false,false,false},{true,false,false,true},
+   }{
+    for _,long:=range []bool{false,true}{
+     name:=fmt.Sprintf("%d_%dx%d_%v_%t",dpi,size[0],size[1],mode,long)
+     t.Run(name,func(t *testing.T){
+      h:=func(n int)int{return units(n,dpi)}
+      s:=layoutSpec{width:h(size[0]),height:h(size[1]),dpi:dpi,statusHeight:h(20),detailHeight:h(32),titleHeight:h(18),bodyHeight:h(64),operations:mode.ops,adb:mode.adb,link:mode.link,log:mode.log}
+      if long{s.statusHeight=h(80);s.detailHeight=h(200);s.titleHeight=h(100);s.bodyHeight=h(600)}
+      checkLayout(t,s)
+      if s.log&&!long&&size==[2]int{740,500}&&makeLayout(s)["powerlog"].h<h(100){t.Fatal("journal too short at default size")}
+     })
+    }
+   }
+  }
+ }
+}
+func TestWin32FontStructSizes(t *testing.T){
+ if unsafe.Sizeof(logFont{})!=92||unsafe.Sizeof(nonClientMetrics{})!=504||unsafe.Sizeof(minMaxInfo{})!=40{t.Fatal("Win32 structure size mismatch")}
+}
+func TestNativeDialogFontLayout(t *testing.T){
+ // Measure actual translated strings with Windows GDI, not assumed character widths.
+ initDialogFonts()
+ defer func(){
+  for _,h:=range []uintptr{font,smallFont,titleFont,statusFont,linkFont,brandFont}{if h!=0{deleteObject.Call(h)}}
+  english=false
+ }()
+ dc,_,_:=getDC.Call(0)
+ if dc==0{t.Skip("no display DC available")}
+ defer releaseDC.Call(0,dc)
+ for _,en:=range []bool{false,true}{
+  english=en
+  for _,state:=range []string{"none","ready","adb","adb_server","adb_auth","adb_driver","adb_offline","adb_multiple","unknown","driver","openerror","error","scanerror","multiple","unsupported","transition"}{
+   v:=viewFor(result{state:state,detail:"USB VID 1F3A PID EFE8 | Sample device / RSB status 0x00000000"})
+   u:=func(n int)int{return units(n,layoutDPI)}
+   w,h:=u(650),u(470)
+   s:=layoutSpec{width:w,height:h,dpi:layoutDPI,statusHeight:measure(dc,statusFont,v.status,w-u(136)),detailHeight:measure(dc,font,v.detail,w-u(40)),titleHeight:measure(dc,titleFont,v.heading,w-u(40)),bodyHeight:measure(dc,font,v.body,w-u(40)),adb:v.adbAction,link:v.linkURL!=""}
+   checkLayout(t,s)
+   plan:=makeLayout(s)
+   for _,pair:=range []struct{name string;need int}{{"status",s.statusHeight},{"instructions",s.titleHeight},{"body",s.bodyHeight},{"detail",s.detailHeight}}{
+    if pair.need>plan[pair.name].h{t.Fatalf("%s en=%v: %s has %dpx for %dpx",state,en,pair.name,plan[pair.name].h,pair.need)}
+   }
+  }
+ }
+}
