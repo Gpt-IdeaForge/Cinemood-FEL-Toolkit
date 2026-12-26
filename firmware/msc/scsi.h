@@ -6,7 +6,7 @@
 typedef struct {
     uint32_t blocks;
     uint8_t sense, asc, ascq;
-    char serial[19]; /* CFT + 16 hex characters, no NUL necessary */
+    char serial[20]; /* CFT + 16 hex characters + NUL */
 } disk_t;
 typedef struct {
     int (*send)(const uint8_t *, uint32_t); /* bulk IN, including zero packet */
