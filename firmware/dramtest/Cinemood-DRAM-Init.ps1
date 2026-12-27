@@ -44,15 +44,16 @@ function Check-Baseline {
     }
 }
 Check-Baseline
+# The user's working Android confirmed axp22_dcdc5 = 1350000 uV, enabled.
 # Initializes only RSB for PMIC reading (existing project script).
 . $init
 $en = Read-PMIC 0x10
 $dcdc = Read-PMIC 0x25
 Write-Host ('PMIC 0x10 = 0x{0:X2}; 0x25 = 0x{1:X2}' -f $en,$dcdc)
-if(($en -band 0x20) -eq 0 -or ($dcdc -band 0x1f) -ne 0x0a){
-    throw 'DCDC5 is not configured/enabled at 1.50 V. No DDR changes. Report the PMIC values.'
+if(($en -band 0x20) -eq 0 -or ($dcdc -band 0x1f) -ne 0x07){
+    throw 'DCDC5 is not configured/enabled at 1.35 V. No DDR changes. Report the PMIC values.'
 }
-Write-Host 'DCDC5 configured at 1.50 V (not a measured voltage or proof of PCB wiring).'
+Write-Host 'DCDC5 configured at 1.35 V (not a measured voltage or proof of PCB wiring).'
 if(!$Apply){Write-Host 'Preflight passed; no DRAM controller changes. Use -Apply for the experiment.'; return}
 Check-Baseline
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
