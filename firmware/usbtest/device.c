@@ -1,4 +1,4 @@
-/* Stage 0.4.3: synthetic read-only disk + verified Right-key FEL return.
+/* Stage 0.4.4: synthetic read-only disk + verified Right-key FEL return.
  * No MMC, GPIO, PMIC, or DRAM access. Nonblocking EP0 + BOT polling. */
 #include "bot.h"
 #include "keyhold.h"
@@ -24,12 +24,12 @@ static keyhold_t keyhold;
 static uint32_t old_key_ctrl,old_key_intc;
 static unsigned keys_enabled;
 enum {WAIT_CBW,DATA_IN,WAIT_CLEAR,CSW,CSW_SENT,RESET_REQUIRED};
-static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,3,4,1,2,3,1};
+static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,4,4,1,2,3,1};
 static const uint8_t cfg[]={9,2,32,0,1,1,0,0x80,250,9,4,0,0,2,8,6,0x50,0,7,5,0x81,2,64,0,0,7,5,0x02,2,64,0,0};
 static void barrier(void){__asm__ volatile("dsb sy":::"memory");}
 static void sel(unsigned ep){R8(INDEX)=(uint8_t)ep;}
 static unsigned min(unsigned a,unsigned b){return a<b?a:b;}
-static unsigned val(const uint8_t*p){return p[0]|((unsigned)p[1]<<8);}
+static unsigned val(const volatile uint8_t*p){return p[0]|((unsigned)p[1]<<8);}
 static void get(unsigned ep,uint8_t*p,unsigned n){while(n--)*p++=R8(ep*4);}
 static void put(unsigned ep,const uint8_t*p,unsigned n){while(n--)R8(ep*4)=*p++;}
 static void endpoints(void){

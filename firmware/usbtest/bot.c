@@ -1,9 +1,13 @@
 #include "bot.h"
-static uint32_t le(const uint8_t*p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
-static uint32_t be(const uint8_t*p){return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];}
-static unsigned be16(const uint8_t*p){return ((unsigned)p[0]<<8)|p[1];}
-static void put(uint8_t*p,uint32_t v){for(unsigned i=0;i<4;i++){p[i]=(uint8_t)v;v>>=8;}}
-static void putbe(uint8_t*p,uint32_t v){for(unsigned i=4;i;i--){p[i-1]=(uint8_t)v;v>>=8;}}
+/* CBWs contain unaligned SCSI fields. BootROM may enforce strict alignment. */
+#if defined(__arm__) && defined(__ARM_FEATURE_UNALIGNED)
+#error "USB BOT firmware requires -mno-unaligned-access"
+#endif
+static uint32_t le(const volatile uint8_t*p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
+static uint32_t be(const volatile uint8_t*p){return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];}
+static unsigned be16(const volatile uint8_t*p){return ((unsigned)p[0]<<8)|p[1];}
+static void put(volatile uint8_t*p,uint32_t v){for(unsigned i=0;i<4;i++){p[i]=(uint8_t)v;v>>=8;}}
+static void putbe(volatile uint8_t*p,uint32_t v){for(unsigned i=4;i;i--){p[i-1]=(uint8_t)v;v>>=8;}}
 static void zero(uint8_t*p,unsigned n){while(n--)*p++=0;}
 static void copy(uint8_t*p,const char*s,unsigned n){while(n--)*p++=(uint8_t)*s++;}
 static unsigned min(unsigned a,unsigned b){return a<b?a:b;}
@@ -48,7 +52,7 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
    if(c[17]==0){p[1]=0;p[3]=1;p[4]=0;size=5;}
    else {fail(b,5,0x24);break;}
   }else if(c[17]!=0){fail(b,5,0x24);break;}
-  else{p[1]=0x80;p[2]=4;p[3]=2;p[4]=31;copy(p+8,CFT_SCSI_VENDOR,8);copy(p+16,CFT_SCSI_PRODUCT,16);copy(p+32,"0403",4);size=36;}
+  else{p[1]=0x80;p[2]=4;p[3]=2;p[4]=31;copy(p+8,CFT_SCSI_VENDOR,8);copy(p+16,CFT_SCSI_PRODUCT,16);copy(p+32,"0404",4);size=36;}
   size=min(size,alloc);break;
  case 0x03: /* REQUEST SENSE (fixed format) */
   p[0]=0x70;p[2]=b->key;p[7]=10;p[12]=b->asc;size=min(18,c[19]);b->key=b->asc=0;break;

@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - name: Test synthetic read-only disk SCSI BOT
         run: |
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/bot.c firmware/usbtest/test_bot.c -o /tmp/test-usb
@@ -29,6 +31,18 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi
+          # Audit the original parser with its original flags. Do not depend on
+          # its disassembly for the new build.
+          if git show b7468d3e761bcaecdff783f914a0026c60ecd148:firmware/usbtest/bot.c > /tmp/old-bot.c; then
+          arm-none-eabi-gcc -mcpu=cortex-a7 -marm -mfloat-abi=soft -Os -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -I firmware/usbtest -c /tmp/old-bot.c -o /tmp/old-bot.o
+          echo "Original v0.4.3 big-endian parser:"
+          arm-none-eabi-objdump -d /tmp/old-bot.o | sed -n '/<be>:/,/^$/p; /<be16>:/,/^$/p'
+          arm-none-eabi-readelf -A /tmp/old-bot.o
+          fi
+          arm-none-eabi-gcc -mcpu=cortex-a7 -marm -mfloat-abi=soft -mno-unaligned-access -Os -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -c firmware/usbtest/bot.c -o /tmp/new-bot.o
+          echo "Corrected v0.4.4 big-endian parser:"
+          arm-none-eabi-objdump -d /tmp/new-bot.o | sed -n '/<be>:/,/^$/p; /<be16>:/,/^$/p'
+          arm-none-eabi-readelf -A /tmp/new-bot.o
           bash firmware/usbtest/build.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -117,5 +131,5 @@ jobs:
           gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Cinemood FEL Toolkit $tag" --prerelease \
-            --notes "Experimental 0.4.x branch: 16 MiB synthetic read-only USB disk, no partitions or SD backend; shortened Right-key FEL return. / Экспериментальная ветка 0.4.x: виртуальный диск 16 МиБ только для чтения, без разделов и доступа к SD; ускорен возврат в FEL кнопкой Вправо."
+            --notes "Experimental 0.4.x branch: 16 MiB synthetic read-only USB disk, no partitions or SD backend; strict ARM alignment and byte-wise packet parsing; hardware verification pending. / Экспериментальная ветка 0.4.x: виртуальный диск 16 МиБ только для чтения, без разделов и доступа к SD; запрет невыровненных обращений ARM и побайтовый разбор пакетов; требуется проверка на кубике."
 

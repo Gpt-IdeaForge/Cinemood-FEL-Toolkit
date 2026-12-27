@@ -25,10 +25,10 @@ static void marker(const bot_t*b,uint32_t start,const char*expected){
  for(unsigned i=0;i<n;i++)assert(bot_byte(b,start+i)==(uint8_t)expected[i]);
  zeros(b,start+n,512u-n);
 }
-int main(void){
- bot_t b;uint8_t c[31];bot_init(&b);
+static void run(unsigned shift){
+ bot_t b;_Alignas(4) uint8_t storage[34];uint8_t *c=storage+shift;bot_init(&b);
  cbw(c,0x12,96,1,6);c[19]=96;assert(!bot_plan(&b,c,31));assert(b.actual==36&&b.wire==96&&!b.status&&!b.stall_in);
- assert(!memcmp(b.data+8,"Idea    Forge USB Disk  ",24));assert(!memcmp(b.data+32,"0403",4));assert(b.csw[8]==60&&b.csw[4]==0x42);
+ assert(!memcmp(b.data+8,"Idea    Forge USB Disk  ",24));assert(!memcmp(b.data+32,"0404",4));assert(b.csw[8]==60&&b.csw[4]==0x42);
  zeros(&b,36,60);
  cbw(c,0,0,0,6);assert(!bot_plan(&b,c,31));assert(!b.status&&!b.stall_in);
  cbw(c,0x25,8,1,10);assert(!bot_plan(&b,c,31));assert(!b.status&&b.actual==8&&b.wire==8&&be(b.data)==CFT_DISK_BLOCKS-1&&be(b.data+4)==512);
@@ -68,5 +68,8 @@ int main(void){
  read10(c,0,CFT_DISK_BLOCKS,CFT_DISK_BLOCKS*512,1);good_read(&b,c,CFT_DISK_BLOCKS*512);
  zeros(&b,0,16u*512);marker(&b,16u*512,CFT_TEST_MARKER);
  zeros(&b,17u*512,(CFT_DISK_BLOCKS-18u)*512);marker(&b,(CFT_DISK_BLOCKS-1u)*512,CFT_LAST_MARKER);
- puts("Synthetic disk BOT tests passed (capacity, reads, data, write protection)");
+}
+int main(void){
+ for(unsigned shift=0;shift<4;shift++)run(shift);
+ puts("Synthetic disk BOT tests passed at offsets 0,1,2,3 (capacity, reads, data, write protection)");
 }
