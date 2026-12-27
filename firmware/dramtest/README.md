@@ -64,3 +64,29 @@ clock; unconfirmed CNTFRQ means an estimated rate. USB transfers are excluded
 from native intervals. Never retry automatically after an error; if EXEC
 return is not confirmed, cold-cycle the device. Embedded binary verified using
 SHA-256, source bench.c.
+
+## Сравнение I-Cache (этап 2a)
+
+Запустить готовый `Cinemood-DRAM-ICache.ps1` рядом с `sunxi-fel.exe` после
+инициализации DRAM. Проверка без -Apply не меняет память, -Apply сравнивает
+Baseline (без MMU/кешей) и I-Cache при подтверждённых 480 МГц. По умолчанию
+32 МиБ плюс область копирования, -MiB 16/32/64/128, -Mode Both/Baseline/ICache.
+SCTLR.I устанавливается только на время нативного блока, исходный SCTLR
+проверяется после восстановления. Содержимое I-cache инвалидируется, а не
+восстанавливается. MMU, D-cache, PMIC и контроллер DRAM не меняются.
+Не применять незавершённый шаблон .ps1.in; готовый скрипт собирается из него и
+ARM-бинарника. При неподтверждённом возврате из EXEC требуется холодный старт.
+Скорость нативного доступа измеряется тем же способом, что в исходном тесте.
+
+## I-cache comparison (stage 2a)
+
+Run the generated `Cinemood-DRAM-ICache.ps1` beside `sunxi-fel.exe` after
+DRAM initialization. Without -Apply, preflight changes no memory; -Apply compares
+Baseline (MMU and caches off) and I-Cache at the verified 480 MHz. Default
+32 MiB plus copy area, -MiB 16/32/64/128, -Mode Both/Baseline/ICache.
+SCTLR.I is set only during each native block, original SCTLR is checked
+after restoration. I-cache contents are invalidated, not restored.
+MMU, D-cache, PMIC and DRAM controller are not changed. Do not execute the
+unfinished .ps1.in template; ready script is generated from it and the ARM
+binary. If EXEC return is not confirmed, cold-cycle the device.
+Native timing uses the same method as the original test.

@@ -1,0 +1,51 @@
+name: Experimental A33 I-cache benchmark
+on:
+  push:
+    branches: ['experiment/dram']
+    paths:
+      - 'firmware/dramtest/bench-icache.c'
+      - 'firmware/dramtest/Cinemood-DRAM-ICache.ps1.in'
+      - 'firmware/dramtest/render-icache.py'
+      - '.github/workflows/dram-icache.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native core tests
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -DHOST_TEST firmware/dramtest/bench-icache.c -o /tmp/test-icache
+          /tmp/test-icache
+      - name: Compile SRAM helper with preinstalled Clang
+        working-directory: firmware/dramtest
+        run: |
+          set -euo pipefail
+          clang --version
+          mkdir -p out
+          clang --target=arm-none-eabi -mcpu=cortex-a7 -marm -mfloat-abi=soft -mno-unaligned-access -Os \
+            -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables \
+            -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -nostdlib \
+            -Wall -Wextra -Werror -fuse-ld=lld -Wl,--gc-sections,--build-id=none,-T,dram.ld \
+            start.S bench-icache.c -o out/bench-icache.elf
+          for tool in llvm-objcopy llvm-objcopy-21 llvm-objcopy-20 llvm-objcopy-19 llvm-objcopy-18 llvm-objcopy-17 llvm-objcopy-16 llvm-objcopy-15 llvm-objcopy-14; do
+            if command -v "$tool" >/dev/null; then
+              "$tool" -O binary out/bench-icache.elf out/Cinemood-DRAM-ICache.bin
+              break
+            fi
+          done
+          test -s out/Cinemood-DRAM-ICache.bin
+          sha256sum out/Cinemood-DRAM-ICache.bin
+          echo "ICACHE_PAYLOAD_BASE64=$(base64 -w0 out/Cinemood-DRAM-ICache.bin)"
+          python3 render-icache.py Cinemood-DRAM-ICache.ps1.in out/Cinemood-DRAM-ICache.bin out/Cinemood-DRAM-ICache.ps1
+      - name: Parse PowerShell
+        run: |
+          pwsh -NoProfile -Command '$tokens=$null; $errors=$null; $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "firmware/dramtest/out/Cinemood-DRAM-ICache.ps1"),[ref]$tokens,[ref]$errors); if($errors.Count){$errors | Format-List; exit 1}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cinemood-DRAM-ICache-PowerShell
+          path: firmware/dramtest/out/Cinemood-DRAM-ICache.ps1
+          if-no-files-found: error
