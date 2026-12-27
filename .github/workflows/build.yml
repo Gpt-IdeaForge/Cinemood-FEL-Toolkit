@@ -2,7 +2,7 @@ name: Windows build
 
 on:
   push:
-    branches: ['main', 'prepare/0.5.1']
+    branches: ['main', 'prepare/0.5.2']
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,10 @@ jobs:
         run: |
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/{bot,ramdisk,test_ramdisk}.c -o /tmp/test-ramdisk
           /tmp/test-ramdisk
+      - name: Test HS USB DMA range and packet planning
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/test_dma_plan.c -o /tmp/test-usb-dma
+          /tmp/test-usb-dma
       - name: Verify tested DRAM initialization helper
         run: |
           base64 -d internal/usbtest/dram_init.b64 > /tmp/dram-init.bin
@@ -127,4 +131,4 @@ jobs:
           gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Cinemood FEL Toolkit $tag" --prerelease \
-            --notes "128/256/512 MiB read-only RAM disk, IdeaForge FAT32 label, two pseudorandom files, improved safe-eject and restart detection. No SD access. New sizes and eject behavior require physical validation. / RAM-диск 128/256/512 МиБ только для чтения, метка IdeaForge, два файла со случайными данными, улучшенное извлечение и обнаружение после перезапуска. Без доступа к SD. Новые размеры и извлечение требуют проверки на кубике."
+            --notes "Experimental internal USB DMA for aligned HS RAM disk reads, selectable PIO fallback, PC-generated SHA-256 test-file expectations. Safe eject unchanged; no SD access or writes. Physical USB DMA validation pending. / Экспериментальный USB DMA для выровненного чтения RAM-диска в HS, выбор PIO и ожидаемые SHA-256 тестовых файлов. Извлечение без изменений; без доступа к SD и записи. DMA требует проверки на кубике."

@@ -3,7 +3,7 @@
 #include <stdint.h>
 #define RAM_BASE 0x48000000u
 #define RAM_CONFIG 0x5000u
-#define RAM_MAGIC 0x364d4152u
+#define RAM_MAGIC 0x374d4152u
 #define RAM_MIN_BLOCKS 262144u
 #define RAM_MAX_BLOCKS 1048576u
 static inline int ramdisk_size_ok(uint32_t n){return n==RAM_MIN_BLOCKS||n==2*RAM_MIN_BLOCKS||n==RAM_MAX_BLOCKS;}

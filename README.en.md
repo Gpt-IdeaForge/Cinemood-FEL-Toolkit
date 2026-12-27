@@ -4,7 +4,7 @@
 
 An independent diagnostic and recovery tool for CINEMOOD IVI projectors with an Allwinner A33 and internal microSD storage.
 
-**Status: v0.5.1 preview (main, based on v0.5.0).** FEL/ADB connection, power monitoring, shutdown, restart, SD diagnostics and USB Mass Storage with a 128/256/512 MiB RAM disk are implemented. The 128 MiB RAM disk in v0.5.0, return via the Right button and cable disconnection were confirmed by the user on CINEMOOD IVI; the new sizes and improved return after eject require testing on the projector. SD image creation/restoration and USB writes are not yet available.
+**Status: v0.5.2 preview (USB DMA experiment, based on v0.5.1).** FEL/ADB connection, power monitoring, shutdown, restart, SD diagnostics and USB Mass Storage with a 128/256/512 MiB RAM disk are implemented. The user confirmed v0.5.1 on the projector, including RAM disk reads at 15.2 MB/s; safe eject from Windows still does not always return to FEL. The new DMA path requires physical-device testing. SD image creation/restoration and USB writes are not yet available.
 
 ## 1. What is FEL?
 
@@ -80,7 +80,7 @@ Do not replace ADB, hub, keyboard or card reader drivers. Do not disable driver-
 ## 5. First launch
 
 - Download the versioned Windows x64 EXE from [Releases](https://github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/releases). A SHA-256 checksum is published alongside it.
-- Run `Cinemood-FEL-Toolkit-v0.5.1-x64.exe` directly, without extraction. Go, .NET, Python, libusb, sunxi-fel and ADB are not required for FEL. The EXE is currently unsigned.
+- Run `Cinemood-FEL-Toolkit-v0.5.2-x64.exe` directly, without extraction. Go, .NET, Python, libusb, sunxi-fel and ADB are not required for FEL. The EXE is currently unsigned.
 - The first screen automatically checks USB; the En / Ru switch changes language without restarting. The status appears at the top, with relevant recommendations below. Guide and Zadig links are clickable, with no manual check button.
 - Possible states: device not connected; ADB connected, without a working driver, authorization required or offline; unidentified USB device with a problem; FEL without WinUSB; FEL with driver but no response; multiple FEL devices; unsupported processor; verified A33 FEL. USB identification does not confirm the projector model. For an unidentified device, check the hardware IDs; do not install WinUSB on arbitrary devices.
 - If FEL responds, the application displays USB ID, driver, SoC, protocol version and scratchpad. Next is enabled only after successful A33 verification. When ADB is connected, the Reboot into FEL button is shown. The application uses an already-authorized local ADB server or its own USB ADB transport with a working WinUSB driver. With a direct connection, Android may request authorization of a new key: approve it on the projector. The Toolkit key is created only when authorization is requested and stored in the user's Cinemood-FEL-Toolkit configuration directory; adb.exe keys are not read. The button is enabled in all detected ADB states, including offline, missing authorization and driver errors; connection errors are shown when the command is attempted. With several devices, choose the intended target in the dialog. The `efex` command is firmware-specific, so select your projector. The IdeaForge and ChatGPT logos open their respective websites.
@@ -150,3 +150,12 @@ The device name is IdeaForge USB Disk (Windows: Idea Forge USB Disk USB Device).
 Return to FEL: hold Right for about 3 seconds, use safe eject, or unplug and reconnect the USB cable. Explicit SCSI START STOP UNIT (Stop/Eject), USB deconfiguration and USB disconnect signals are handled; VBUS loss is also detected through the PMIC. Ordinary USB suspend is not treated as eject. If Windows only removes the device on its side without sending an observable signal, automatic FEL return is not guaranteed: use Right. When the active disk disappears or FEL returns, the application goes back to the first screen. Launch is refused on an unrecognized A33 board/profile; do not retry failed initialization automatically.
 
 For the first check: open FAT32, copy benchmark.bin and largefile.bin to the PC, check stability for 2 minutes, and separately test the three ways to exit and reconnect. v0.5.1 is a prerelease; the new sizes (256/512 MiB) and improved return after eject have not yet been confirmed on a physical projector. Tested DRAM module source is in firmware/dramtest, V3 is in experiment/dram.
+
+
+#### USB DMA (v0.5.2 experiment)
+
+The new “USB DMA” checkbox is enabled by default. With USB High Speed, aligned block-data reads of at least 4 KiB use the A33 USB controller's internal DMA (channel 0, EP1 IN, mode 1), in chunks up to 128 KiB. Cache contents are cleaned to DRAM before the first transfer; the medium is read-only after initialization. Control requests, short responses, tails and Full Speed use PIO. On a DMA error, a partially transmitted transfer is not replayed through PIO; BOT recovery or FEL re-entry is required. Uncheck to use the verified PIO path. Safe eject is unchanged.
+
+The journal shows expected SHA-256 hashes of benchmark.bin and largefile.bin, independently computed on the PC from the current RAM disk seed. Copy both files to the PC and compare hashes with PowerShell `Get-FileHash .\largefile.bin` (similarly for benchmark.bin). To measure speed, copy without Windows caching, for example `robocopy D:\ C:\Temp\CinemoodDMA largefile.bin /J /R:0 /W:0` (replace the drive letter and destination folder). DMA mode and its speed have not been confirmed on the physical device. If the disk fails to connect or reads fail, return to FEL via Right/cable disconnection and retry with USB DMA unchecked. v0.5.1 remains available for rollback.
+
+The implementation is based on the register layout and internal DMA sequence in the [Allwinner SUN8IW5 driver](https://github.com/allwinner-zh/linux-3.4-sunxi/blob/master/drivers/usb/sunxi_usb/udc/sunxi_udc_dma.c).

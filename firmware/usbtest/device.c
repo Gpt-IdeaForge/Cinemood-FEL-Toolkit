@@ -1,13 +1,14 @@
-/* 0.5.1: volatile read-only RAM disk, USB 2.0 HS/FS. No SD access. */
+/* 0.5.2: volatile read-only RAM disk, USB 2.0 HS/FS. No SD access. */
 #include "bot.h"
 #include "keyhold.h"
 #include "ramdisk.h"
 #include "cache.h"
+#include "dma_plan.h"
 #include <stddef.h>
 #define BASE 0x01c19000u
 #define R8(o) (*(volatile uint8_t *)(uintptr_t)(BASE+(o)))
 #define R16(o) (*(volatile uint16_t *)(uintptr_t)(BASE+(o)))
-enum {POWER=0x40,INDEX=0x42,VEND=0x43,TXIRQ=0x44,RXIRQ=0x46,TXIE=0x48,RXIE=0x4a,IRQ=0x4c,IE=0x50,TXMAX=0x80,TXCSR=0x82,RXMAX=0x84,RXCSR=0x86,COUNT=0x88,TXSIZE=0x90,TXADDR=0x92,RXSIZE=0x94,RXADDR=0x96,FADDR=0x98};
+enum {POWER=0x40,INDEX=0x42,VEND=0x43,TXIRQ=0x44,RXIRQ=0x46,TXIE=0x48,RXIE=0x4a,IRQ=0x4c,IE=0x50,TXMAX=0x80,TXCSR=0x82,RXMAX=0x84,RXCSR=0x86,COUNT=0x88,TXSIZE=0x90,TXADDR=0x92,RXSIZE=0x94,RXADDR=0x96,FADDR=0x98,DMA_IE=0x500,DMA_IRQ=0x504,DMA_CFG=0x540,DMA_ADDR=0x544,DMA_LEN=0x548};
 #define TXMODE 0x2000u
 #define SERIAL ((volatile const char*)(RAM_CONFIG+12u))
 #define R32(o) (*(volatile uint32_t *)(uintptr_t)(BASE+(o)))
@@ -24,11 +25,17 @@ static unsigned configured,addr,halt_in,halt_out,need_reset;
 static unsigned state,offset,mps=64,ejected;
 static uint32_t disk_blocks,detach_at,stop_at;
 static unsigned detach_pending,deconfig_pending,had_config,stop_pending;
+static unsigned dma_on,dma_active;
+static uint32_t dma_bytes,dma_at;
+#define DMA_START 0x80000000u
+#define DMA_CH0 1u
+#define DMA_TX_CONFIG ((512u<<16)|1u) /* 512-byte packets, DRAM to EP1 IN */
+#define DMA_TXCSR 0xb400u /* AUTOSET | TXMODE | DMAENAB | DMAMODE1 */
 static keyhold_t keyhold;
 static uint32_t old_key_ctrl,old_key_intc;
 static unsigned keys_enabled;
-enum {WAIT_CBW,DATA_IN,WAIT_CLEAR,CSW,CSW_SENT,RESET_REQUIRED};
-static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,1,5,1,2,3,1};
+enum {WAIT_CBW,DATA_IN,WAIT_CLEAR,CSW,CSW_SENT,RESET_REQUIRED,DMA_IN,DMA_DRAIN};
+static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,2,5,1,2,3,1};
 static const uint8_t qualifier[]={10,6,0,2,0,0,0,64,1,0};
 static const uint8_t cfg[]={9,2,32,0,1,1,0,0x80,250,9,4,0,0,2,8,6,0x50,0,7,5,0x81,2,64,0,0,7,5,0x02,2,64,0,0};
 static void barrier(void){__asm__ volatile("dsb sy":::"memory");}
@@ -37,8 +44,69 @@ static unsigned min(unsigned a,unsigned b){return a<b?a:b;}
 static unsigned val(const volatile uint8_t*p){return p[0]|((unsigned)p[1]<<8);}
 static void get(unsigned ep,uint8_t*p,unsigned n){while(n--)*p++=R8(ep*4);}
 static void put(unsigned ep,const uint8_t*p,unsigned n){while(n--)R8(ep*4)=*p++;}
+/* A33/SUN8IW5 internal USB DMA, not the SoC-wide DMA engine.
+ * Register layout and mode-1 TX sequence are corroborated by the vendor
+ * sunxi_udc_dma and USBC device drivers. We own channel zero exclusively.
+ * Interrupt delivery is masked at CPU; the completion latch is polled. */
+static unsigned request_fel(void);
+static void return_fel(void);
+static void dma_tx_pio(void){
+ sel(1);
+ R8(TXCSR+1)=0x24; /* leave DMAMODE set, clear DMAENAB/AUTOSET first */
+ barrier();
+ R8(TXCSR+1)=0x20; /* then clear DMAMODE */
+ barrier();
+}
+static unsigned dma_stop(void){
+ if(!dma_active)return 1;
+ R32(DMA_CFG)=DMA_TX_CONFIG;barrier(); // clear START, never re-use an active channel
+ uint32_t until=timer32();
+ while(R32(DMA_CFG)&DMA_START){
+  if((uint32_t)(timer32()-until)>240000u)return 0; // 10 ms max
+ }
+ R16(DMA_IE)&=(uint16_t)~DMA_CH0;
+ R32(DMA_IRQ)=DMA_CH0;barrier();
+ dma_tx_pio();dma_active=0;dma_bytes=0;
+ return 1;
+}
+static void dma_abort(void){
+ if(dma_stop())return;
+ // Cannot establish channel ownership/stop. Never send more USB data.
+ R8(POWER)=0;barrier();
+ if(request_fel())return_fel();
+ for(;;){}
+}
+static unsigned dma_init(void){
+ // Refuse to touch an already-running channel (including BootROM state).
+ for(unsigned ch=0;ch<8;ch++)if(R32(DMA_CFG+16*ch)&DMA_START)return 0;
+ R8(VEND)=1;barrier(); // A33 internal DMA + CPU FIFO share this selector
+ if(!(R8(VEND)&1))return 0;
+ R16(DMA_IE)&=(uint16_t)~DMA_CH0;
+ R32(DMA_IRQ)=DMA_CH0;barrier();
+ return !(R16(DMA_IRQ)&DMA_CH0);
+}
+static unsigned dma_begin(const uint8_t*p,uint32_t n){
+ // Validate again at the actual physical address before programming DMA.
+ if(dma_active||!p||n!=dma_chunk((uint32_t)(uintptr_t)p,n,disk_blocks,mps)
+     ||(R32(DMA_CFG)&DMA_START))return 0;
+ sel(1);if(R16(TXCSR)&3u)return 0;
+ R32(DMA_IRQ)=DMA_CH0;barrier();
+ if(R16(DMA_IRQ)&DMA_CH0)return 0;
+ R32(DMA_CFG)=DMA_TX_CONFIG;
+ R32(DMA_ADDR)=(uint32_t)(uintptr_t)p;
+ R32(DMA_LEN)=n;
+ barrier();
+ if((R32(DMA_CFG)&0x07ff001fu)!=DMA_TX_CONFIG||
+    R32(DMA_ADDR)!=(uint32_t)(uintptr_t)p||R32(DMA_LEN)!=n)return 0;
+ R8(TXCSR+1)=(uint8_t)(DMA_TXCSR>>8);barrier();
+ R16(DMA_IE)|=DMA_CH0;barrier();
+ dma_bytes=n;dma_at=timer32();dma_active=1;state=DMA_IN;
+ R32(DMA_CFG)=DMA_START|DMA_TX_CONFIG;barrier();
+ return 1;
+}
 static void reset_bot(void){bot_init(&bot);bot_medium(&bot,(const uint8_t*)RAM_BASE,disk_blocks);}
 static void endpoints(void){
+ dma_abort();
  mps=(R8(POWER)&0x10)?512:64;
  sel(1);R16(TXMAX)=(uint16_t)mps;R8(TXSIZE)=mps==512?6:3;R16(TXADDR)=64;
  R16(TXCSR)=TXMODE|0x48;R16(TXCSR)=TXMODE|0x48;R16(TXCSR)=TXMODE;
@@ -52,7 +120,7 @@ static void halt(unsigned ep,unsigned on){
  else {halt_out=on;R16(RXCSR)=on?0x20:0x90;}
  sel(0);
 }
-static void bad(void){need_reset=1;state=RESET_REQUIRED;halt(1,1);halt(2,1);}
+static void bad(void){dma_abort();need_reset=1;state=RESET_REQUIRED;halt(1,1);halt(2,1);}
 static void reset(void){configured=0;addr=256;sel(0);R8(FADDR)=0;R16(TXCSR)=0;endpoints();}
 static void ack(void){sel(0);R16(TXCSR)=0x48;}
 static void stall(void){sel(0);R16(TXCSR)=0x60;}
@@ -90,13 +158,13 @@ static void setup(const uint8_t*p){
   b[0]=b[1]=0;
   if(t==0x82){if(i==0x81)b[0]=(uint8_t)halt_in;else if(i==2)b[0]=(uint8_t)halt_out;else if(i!=0&&i!=0x80){stall();return;}}
   reply(b,2,n);return;
- }else if(t==2&&(r==1||r==3)&&!v&&!n&&(i==0x81||i==2)){halt(i==0x81?1:2,r==3);ack();return;}
+ }else if(t==2&&(r==1||r==3)&&!v&&!n&&(i==0x81||i==2)){if(dma_active){bad();}halt(i==0x81?1:2,r==3);ack();return;}
  else if(t==0x81&&r==10&&!v&&!i&&n==1&&configured){b[0]=0;reply(b,1,n);return;}
  else if(t==1&&r==11&&!v&&!i&&!n&&configured){ack();return;}
  else if(t==0xa1&&r==0xfe&&!v&&!i&&n==1&&configured){b[0]=0;reply(b,1,n);return;}
  else if(t==0x21&&r==0xff&&!v&&!i&&!n&&configured){
   /* BOT reset preserves halt and data toggles; CLEAR_FEATURE clears toggle. */
-  need_reset=0;state=WAIT_CBW;offset=0;stop_pending=0;reset_bot();
+  dma_abort();need_reset=0;state=WAIT_CBW;offset=0;stop_pending=0;reset_bot();
   sel(1);R16(TXCSR)=TXMODE|8|(halt_in?0x10:0);
   sel(2);R16(RXCSR)=0x10|(halt_out?0x20:0);
   ack();return;
@@ -123,6 +191,18 @@ static void poll_control(void){
 }
 static void poll_bot(void){
  if(!configured||need_reset)return;
+ if(state==DMA_IN||state==DMA_DRAIN){
+  if((uint32_t)(timer32()-dma_at)>120000000u){bad();return;} // 5 s; never replay partial data
+  if(state==DMA_IN){
+   if(!(R16(DMA_IRQ)&DMA_CH0))return;
+   R32(DMA_IRQ)=DMA_CH0;barrier();state=DMA_DRAIN;
+  }
+  sel(1);if(R16(TXCSR)&3u)return; // DMA complete is not USB packet acknowledged
+  uint32_t done=dma_bytes;
+  if(!dma_stop()){dma_abort();bad();return;}
+  if(!done||done>bot.wire-offset){bad();return;}
+  offset+=done;state=DATA_IN;
+ }
  if(state==WAIT_CBW){
   if(halt_out||halt_in)return;
   sel(2);if(!(R16(RXCSR)&1))return;
@@ -139,6 +219,11 @@ static void poll_bot(void){
  sel(1);if(R16(TXCSR)&1)return; // NAK/pending, keep serving endpoint zero
  if(state==DATA_IN){
   if(offset<bot.wire){
+   if(dma_on&&mps==512){
+    const uint8_t*p=bot_payload(&bot,offset,bot.wire-offset);
+    uint32_t len=p?dma_chunk((uint32_t)(uintptr_t)p,bot.wire-offset,disk_blocks,mps):0;
+    if(len){if(R16(TXCSR)&3u)return;if(!dma_begin(p,len))bad();return;}
+   }
    unsigned n=min(mps,bot.wire-offset);
    const uint8_t*p=bot_payload(&bot,offset,n);
    if(p&&!(n&3)&&!((uintptr_t)p&3)){
@@ -180,6 +265,7 @@ static unsigned request_fel(void){
 }
 static void return_fel(void){
  R8(POWER)=0;barrier(); // disconnect device USB pull-up
+ (void)dma_stop(); // terminal reset even if controller will not stop
  if(keys_enabled){KEY_CTRL=0;KEY_INTC=0;KEY_INTS=0x1fu;
  KEY_INTC=old_key_intc;KEY_CTRL=old_key_ctrl;barrier();}
  disconnect_delay();
@@ -228,15 +314,18 @@ static unsigned host_detached(void){
  return detach_pending&&(uint32_t)(timer32()-detach_at)>=12000000u;
 }
 void usb_main(void){
- disk_blocks=MMIO32(RAM_CONFIG+4);
- if(MMIO32(RAM_CONFIG)!=RAM_MAGIC||!ramdisk_size_ok(disk_blocks)||MMIO32(RAM_CONFIG+8)>1||!MMIO32(RAM_CONFIG+32)||!cache_enable(disk_blocks)){
+ disk_blocks=MMIO32(RAM_CONFIG+4);dma_on=MMIO32(RAM_CONFIG+36);
+ if(dma_on>1||MMIO32(RAM_CONFIG)!=RAM_MAGIC||!ramdisk_size_ok(disk_blocks)||MMIO32(RAM_CONFIG+8)>1||!MMIO32(RAM_CONFIG+32)||!cache_enable(disk_blocks)){
   if(request_fel())return_fel();for(;;){}
  }
  // Re-use the verified, powered BootROM PHY. No shared register writes.
  R8(POWER)=0;barrier();
  if(!ramdisk_init((uint8_t*)RAM_BASE,disk_blocks,MMIO32(RAM_CONFIG+8),MMIO32(RAM_CONFIG+32))){if(request_fel())return_fel();for(;;){}}
+ if(dma_on){
+  cache_publish_ramdisk();
+  if(!dma_init()){if(request_fel())return_fel();for(;;){}}
+ }else R8(VEND)=0;
  disconnect_delay();
- R8(VEND)=0;
  R16(TXIE)=1;R16(RXIE)=0;R8(IE)=0x27;
  R8(IRQ)=0xff;R16(TXIRQ)=0xffff;R16(RXIRQ)=0xffff;
  reset();R16(TXIE)=3;R16(RXIE)=4;

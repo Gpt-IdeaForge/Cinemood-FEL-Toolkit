@@ -27,7 +27,7 @@ func checkLayout(t *testing.T,s layoutSpec){
 }
 func TestLayoutAtMultipleDPIAndWindowSizes(t *testing.T){
  for _,dpi:=range []int{96,120,144,192,240,288}{
-  for _,size:=range [][2]int{{650,470},{740,500},{950,700}}{
+  for _,size:=range [][2]int{{650,470},{740,500},{650,560},{950,700}}{
    for _,mode:=range []struct{ops,adb,link,log bool}{
     {},{false,false,true,false},{false,true,false,false},{false,true,true,false},{true,false,false,false},{true,false,false,true},
    }{
@@ -76,7 +76,7 @@ func TestNativeDialogFontLayout(t *testing.T){
 
 func TestSeparateToolScreens(t *testing.T){
  for _,dpi:=range []int{96,120,144,192,240,288}{
-  for _,size:=range [][2]int{{650,470},{740,500},{950,700}}{
+  for _,size:=range [][2]int{{650,470},{740,500},{650,560},{950,700}}{
    for _,tool:=range []int{2,3,4,5}{
     if tool==5&&size[1]<560{continue}
     h:=func(n int)int{return units(n,dpi)}

@@ -43,3 +43,7 @@ int cache_enable(uint32_t blocks){
  sync();wb(0);wt(L1);wd(1);sync();if(ttbr()!=L1||ttbcr()||dacr()!=1)return 0;
  cache(0);ws(s|0x1005);return sctlr()==(s|0x1005);
 }
+
+/* Immutable medium: publish all dirty cache lines to DRAM once, before
+ * arming the noncoherent USB DMA engine. No later CPU stores target disk. */
+void cache_publish_ramdisk(void){cache(1);dsb();}
