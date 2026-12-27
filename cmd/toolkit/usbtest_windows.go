@@ -87,8 +87,7 @@ func handleUSBTest(){
  case ev:=<-usbTestEvents:
   usbTestActive=false;usbTestStarted=false;usbTestSession=true
   if ev.rtcKnown{
-   if ev.rtc==0||ev.rtc==0x5aa5a55a{usbTestLine(fmt.Sprintf("RTC GP2 0x%08X | Right-key FEL return enabled (experimental)",ev.rtc))}
-   else{usbTestLine(fmt.Sprintf("RTC GP2 0x%08X | Right-key return disabled: existing boot flag",ev.rtc))}
+   if ev.rtc==0||ev.rtc==0x5aa5a55a{usbTestLine(fmt.Sprintf("RTC GP2 0x%08X | Right-key FEL return enabled (experimental)",ev.rtc))}else{usbTestLine(fmt.Sprintf("RTC GP2 0x%08X | Right-key return disabled: existing boot flag",ev.rtc))}
   }
   if ev.sent{usbTestLine("EXECUTE sent; waiting for Windows USB enumeration")}
   if ev.err!=nil{usbTestLine(ev.err.Error())}
