@@ -27,3 +27,11 @@ Run / запуск проверки: `python docs/test_sd_detail.py`. Model test
 ### v0.2.3 timing and validation / Измерение времени и проверка
 
 BootROM can acknowledge EXECUTE before the helper finishes. Measure until the verified result has been read, not only the EXEC status. First sector of mode 1 is copied to SRAM 0x2900 for comparison with the initial probe CRC32. Benchmark starts at LBA 0 and rejects above-bus-limit rates. / BootROM может подтвердить EXECUTE раньше окончания работы помощника. Измеряется время до чтения подтверждённого результата, а не только статуса EXEC. Первый сектор режима 1 копируется в SRAM 0x2900 для сравнения с CRC32 первоначального чтения. Тест начинается с LBA 0, скорости выше предела шины отклоняются.
+
+### v0.3.3 SD timing and bus-width matrix / Матрица режимов SD
+
+Additional native modes 3/4: plain CMD6 check/switch function group 1, function 1 (High Speed), returning a 64-byte status block. Mode 5: ACMD6 returns to a 1-bit bus. CMD6 is attempted only when CSD/SCR advertise switching; its support and selection fields are checked before permitting High Speed. / Дополнительные режимы 3/4: обычный CMD6 check/switch (группа 1, функция 1, High Speed), возвращает 64 байта статуса. Режим 5: ACMD6 возвращает шину в 1 бит. Поддержка и выбор функции проверяются.
+
+Default Speed: 400 kHz, 12/24/25 MHz; High Speed: 12/24/25/50 MHz. Test both supported bus widths. 25/50 MHz use PLL_PERIPH (600 MHz) with old-mode dividers; no PLL retuning. Source: Allwinner A33 User Manual rev 1.1, pp. 42, 58; legacy sunxi clock phase settings from U-Boot's 2015 MMC clock-delay fix. Register readback is a calculated nominal frequency, not an oscilloscope measurement. / Default Speed: 400 кГц, 12/24/25 МГц; High Speed: 12/24/25/50 МГц. Обе поддерживаемые ширины. 25/50 МГц — PLL_PERIPH (600 МГц), старый режим делителей; PLL не перенастраивается. Источник: руководство A33 rev 1.1, стр. 42, 58 и исправление задержек MMC U-Boot 2015. Частота рассчитана по регистрам, не измерена осциллографом.
+
+Card timing/width are volatile until the next SD initialization. UHS/DDR and 1.8 V signaling are not attempted; no SD data writes. / Режим карты временный до следующей инициализации SD; UHS/DDR и переход на 1,8 В не выполняются, записи данных нет.

@@ -27,11 +27,22 @@ var lbas=[3]uint32{0,16,2048}
 
 type Sector struct{LBA,CRC32 uint32; MBR,BootMagic bool}
 // BusMode is the MMC2 register readback from a live diagnostic operation.
-type BusMode struct{Hz,Width,CCU,CLKCR,WidthReg uint32;Verified bool}
-func decodeMode(ccu,clk,wide uint32)BusMode{
- m:=BusMode{CCU:ccu,CLKCR:clk,WidthReg:wide}
- if ccu&0x80000000!=0&&(ccu>>24)&3==0&&clk&0x10000!=0{
-  m.Hz=24000000/(1<<((ccu>>16)&3))/((ccu&15)+1)
+type BusMode struct{Hz,Width,CCU,CLKCR,WidthReg,PLL uint32;Verified bool}
+const pllAddr uint32=0x01c20028
+const pllEnable uint32=1<<31
+const pllLock uint32=1<<28
+func pllRate(pll uint32)uint32{
+ if pll&(1<<25)!=0{return 0} // bypass: not a usable PLL source
+ return 12000000*((pll>>8&31)+1)*((pll>>4&3)+1)
+}
+func decodeMode(ccu,clk,wide uint32)BusMode{return decodeModePLL(ccu,clk,wide,0)}
+func decodeModePLL(ccu,clk,wide,pll uint32)BusMode{
+ m:=BusMode{CCU:ccu,CLKCR:clk,WidthReg:wide,PLL:pll}
+ if ccu&0x80000000!=0&&clk&0x10000!=0{
+  var source uint32
+  switch (ccu>>24)&3{case 0:source=24000000;case 1:if pll&(pllEnable|pllLock)==pllEnable|pllLock{source=pllRate(pll)}}
+  m.Hz=source/(1<<((ccu>>16)&3))/((ccu&15)+1)
+  if ccu&(1<<30)!=0{m.Hz/=2}
   if div:=clk&255;div!=0{m.Hz/=2*div}
  }
  switch wide&3{case 0:m.Width=1;case 1:m.Width=4;case 2:m.Width=8}
@@ -41,7 +52,9 @@ func readMode(b Bus)(BusMode,error){
  c,e:=b.Read32(0x01c20090);if e!=nil{return BusMode{},e}
  k,e:=b.Read32(base+4);if e!=nil{return BusMode{},e}
  w,e:=b.Read32(base+0xc);if e!=nil{return BusMode{},e}
- return decodeMode(c,k,w),nil
+ var pll uint32
+ if (c>>24)&3==1{pll,e=b.Read32(pllAddr);if e!=nil{return BusMode{},e}}
+ return decodeModePLL(c,k,w,pll),nil
 }
 type Result struct{
  Status,Command,Attempts,R7,OCRQuery,OCR,RINT,RCA,LastLBA,Received uint32
@@ -53,6 +66,10 @@ type Result struct{
  Speeds []Speed
  ExtraFailure *ExtraFailure
  SpeedMismatch bool
+ PLLStatus string
+ HighSpeedStatus string
+ SwitchCheck,SwitchResult [64]byte
+ SwitchCheckValid,SwitchResultValid bool
  HandoffRestore [7]uint32 // Original CCU/GPIO state, passed only to SRAM gadget.
  HandoffClock, HandoffWidth uint32
  StartMode, EndMode BusMode
@@ -108,12 +125,20 @@ func probeCard(b Bus,fast bool,launch func(Result)(bool,error))(r Result,err err
  // Restore the exact previous register values. A poisoned FEL session
  // refuses further transfers, including these restores.
  changed,handed:=false,false
+ var pllOld uint32
+ pllChanged:=false
  defer func(){
   if !changed||handed{return}
   for _,i:=range []int{5,6,4,0,1,2,3}{
    if x:=b.Write32(fields[i].addr,old[i]);x!=nil{err=fmt.Errorf("MMC2 restore: %w (previous result: %v)",x,err);return}
    got,x:=b.Read32(fields[i].addr)
    if x!=nil||got!=old[i]{err=fmt.Errorf("MMC2 restore verification failed at 0x%08X: %v",fields[i].addr,x);return}
+  }
+  // The MMC2 module is gated/restored before disabling a PLL we enabled.
+  if pllChanged{
+   if x:=b.Write32(pllAddr,pllOld);x!=nil{err=fmt.Errorf("PLL restore: %w (previous result: %v)",x,err);return}
+   got,x:=b.Read32(pllAddr)
+   if x!=nil||got&^pllLock!=pllOld&^pllLock{err=fmt.Errorf("PLL restore verification failed: %v",x)}
   }
  }()
  changed=true
@@ -151,9 +176,20 @@ func probeCard(b Bus,fast bool,launch func(Result)(bool,error))(r Result,err err
  r.StartMode,e=readMode(b);if e!=nil{return r,e}
  if r.StartMode.Hz!=400000||r.StartMode.Width!=1{return r,fmt.Errorf("initial MMC2 mode mismatch: %d Hz / %d bits",r.StartMode.Hz,r.StartMode.Width)}
  r.StartMode.Verified=true;r.EndMode=r.StartMode
+ pllReady:=false
  changeClock:=func(hz uint32)error{
    var value uint32
-   switch hz{case 12000000:value=0x80000001;case 24000000:value=0x80000000;default:return fmt.Errorf("unsupported test clock")}
+   switch hz{
+   case 400000:value=fields[6].value
+   case 12000000:value=0x80000001
+   case 24000000:value=0x80000000
+   // PLL_PERIPH 600 MHz, old clock mode. 25 MHz = /2/12, 50 MHz = /12.
+   // Legacy sunxi phase settings: sample 5/output 0 at 25 MHz,
+   // sample 4/output 3 at 50 MHz (not an empirical tuning result).
+   case 25000000:if !pllReady{return fmt.Errorf("PLL clock unavailable")};value=0x8151000b
+   case 50000000:if !pllReady{return fmt.Errorf("PLL clock unavailable")};value=0x8140030b
+   default:return fmt.Errorf("unsupported test clock")
+   }
    if e:=wr(4,0);e!=nil{return e}
    if e:=update();e!=nil{return e}
    if e:=b.Write32(fields[6].addr,value);e!=nil{return e}
@@ -207,7 +243,26 @@ func probeCard(b Bus,fast bool,launch func(Result)(bool,error))(r Result,err err
   return r,e
  }
  if extra,ok:=b.(extraBus);ok{
-  e=extend(&r,extra,changeClock)
+  // Only for standalone SD diagnostics. Never retune a shared PLL.
+  // If disabled and already configured to its documented 600 MHz nominal
+  // rate, enable it temporarily; otherwise skip PLL-based test modes.
+  pllOld,e=b.Read32(pllAddr);if e!=nil{return r,e}
+  if pllRate(pllOld)!=600000000{
+   r.PLLStatus="not-600mhz"
+  }else{
+   if pllOld&pllEnable==0{
+    pllChanged=true
+    if e=b.Write32(pllAddr,pllOld|pllEnable);e!=nil{return r,e}
+   }
+   deadline:=time.Now().Add(time.Second)
+   for{
+    v,e:=b.Read32(pllAddr);if e!=nil{return r,e}
+    if v&(pllEnable|pllLock)==pllEnable|pllLock&&pllRate(v)==600000000{pllReady=true;r.PLLStatus="locked";break}
+    if time.Now().After(deadline){r.PLLStatus="unlocked";break}
+    time.Sleep(20*time.Millisecond)
+   }
+  }
+  e=extend(&r,extra,changeClock,func()(BusMode,error){return readMode(b)},pllReady)
   if e!=nil{return r,e}
   r.EndMode,e=readMode(b);if e!=nil{return r,e}
   if len(r.Speeds)>0{

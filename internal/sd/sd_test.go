@@ -63,3 +63,13 @@ func TestDecodeMMCMode(t *testing.T){
  }
  if decodeMode(0,0x10000,0).Hz!=0||decodeMode(0x80000000,0,0).Hz!=0{t.Fatal("disabled clock detected as enabled")}
 }
+
+func TestPLLClockDecode(t *testing.T){
+ pll:=uint32(0x90041811)
+ if pllRate(pll)!=600000000{t.Fatal("wrong PLL calculation")}
+ for _,c:=range []struct{ccu,hz uint32}{{0x8151000b,25000000},{0x8140030b,50000000}}{
+  r:=decodeModePLL(c.ccu,0x10000,1,pll)
+  if r.Hz!=c.hz||r.Width!=4||r.PLL!=pll{t.Fatalf("%+v",r)}
+  for _,bad:=range []uint32{pll&^pllEnable,pll&^pllLock,pll|(1<<25)}{if decodeModePLL(c.ccu,0x10000,1,bad).Hz!=0{t.Fatal("unusable PLL accepted")}}
+ }
+}

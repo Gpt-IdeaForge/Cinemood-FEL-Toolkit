@@ -18,7 +18,7 @@ func(m *MMIO) RunSDProbe(code []byte)([]byte,error){
 // RunSDExtra uses the same verified SRAM range, with a limited config record
 // and measures EXECUTE through the confirmed completion read (not upload/restore).
 func(m *MMIO) RunSDExtra(code []byte,mode,rca,lba,length uint32)([]byte,time.Duration,error){
- if mode>2||rca==0||rca&0xffff!=0||mode==1&&(length==0||length>0x200000||length&3!=0||uint64(lba)+(uint64(length)+511)/512>1<<32){
+ if mode>5||rca==0||rca&0xffff!=0||mode==1&&(length==0||length>0x200000||length&3!=0||uint64(lba)+(uint64(length)+511)/512>1<<32){
   return nil,0,fmt.Errorf("invalid SD diagnostic parameters")
  }
  config:=make([]byte,16)
