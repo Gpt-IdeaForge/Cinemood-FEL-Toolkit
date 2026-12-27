@@ -2,18 +2,37 @@ name: Windows build
 
 on:
   push:
-    branches: [main]
+    branches: ['0.4.x']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-release-main
+  group: windows-release-04
   cancel-in-progress: false
 
 jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test no-media SCSI BOT
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/bot.c firmware/usbtest/test_bot.c -o /tmp/test-usb
+          /tmp/test-usb
+      - name: Build ARM SRAM USB-only gadget
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi
+          bash firmware/usbtest/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usb-test-payload
+          path: internal/usbtest/payload.b64
+          if-no-files-found: error
   build:
+    needs: native
     runs-on: windows-latest
     env:
       CGO_ENABLED: "0"
@@ -22,6 +41,10 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: usb-test-payload
+          path: internal/usbtest
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -60,7 +83,7 @@ jobs:
           if-no-files-found: error
   release:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/0.4.x'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -90,5 +113,5 @@ jobs:
           gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Cinemood FEL Toolkit $tag" --prerelease \
-            --notes "Windows x64 portable preview. Download the EXE directly. No installation required. / Портативная предварительная версия Windows x64. Скачайте EXE напрямую. Установка не требуется."
+            --notes "Experimental 0.4.x branch from v0.2.3: USB Mass Storage enumeration without media. No SD access. Manual FEL re-entry. / Экспериментальная ветка 0.4.x от v0.2.3: тест USB Mass Storage без носителя. Без доступа к SD. Возврат в FEL вручную."
 

@@ -4,6 +4,16 @@ import "strings"
 
 // Classification uses the USB identity and interface evidence, never driver
 // display names alone to identify an Allwinner target.
+const USBTestID = "USB\\VID_1209&PID_0001"
+// Match the private-testing VID/PID only with the exact test serial prefix.
+func USBTestSerial(instance string)string{
+ parts:=strings.Split(strings.ToUpper(instance),"\\")
+ if len(parts)!=3||parts[0]!="USB"||parts[1]!="VID_1209&PID_0001"{return ""}
+ serial:=parts[2]
+ if len(serial)!=19||!strings.HasPrefix(serial,"C4T"){return ""}
+ for _,c:=range serial[3:]{if !(c>='0'&&c<='9'||c>='A'&&c<='F'){return ""}}
+ return serial
+}
 const FELID = "USB\\VID_1F3A&PID_EFE8"
 const ADBGUID = "{F72FE0D4-CBCB-407D-8814-9ED673D0DD6B}"
 const AndroidClassGUID = "{3F966BD9-FA04-4EC5-991C-D326973B5128}"
@@ -15,7 +25,7 @@ type Device struct {
  Problem uint32
  StatusKnown, Started bool
 }
-type Inventory struct { FEL, ADB, Unknown []Device }
+type Inventory struct { FEL, ADB, Unknown, USBTest []Device }
 type usbEvidence struct {
  instance, name, class, classGUID string
  hardware, compatible []string
@@ -33,6 +43,7 @@ func idsMatch(ids []string,prefix string)bool{
 func classify(e usbEvidence) string {
  ids:=append(append([]string{},e.hardware...),e.instance)
  if idsMatch(ids,FELID){return "fel"}
+ if USBTestSerial(e.instance)!=""{return "usbtest"}
  // USB descriptor class FF/42/01 is ADB. FF/42/03 is fastboot, not ADB.
  name:=strings.ToUpper(e.name)
  if idsMatch(e.compatible,"USB\\CLASS_FF&SUBCLASS_42&PROT_03")||

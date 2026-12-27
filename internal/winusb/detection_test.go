@@ -17,3 +17,11 @@ func TestClassify(t *testing.T){
   {"not USB",usbEvidence{instance:"PCI\\VEN_1234&DEV_5678\\X",problem:28,name:"ADB"},""},
  }{t.Run(c.name,func(t *testing.T){if got:=classify(c.e);got!=c.expect{t.Errorf("got %q want %q",got,c.expect)}})}
 }
+
+func TestUSBTestIdentity(t *testing.T){
+ id:="USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF"
+ if USBTestSerial(id)!="C4T0123456789ABCDEF"||classify(usbEvidence{instance:id})!="usbtest"{t.Fatal("test USB not recognized")}
+ for _,bad:=range []string{"USB\\VID_1209&PID_0001\\CFT0123456789ABCDEF","USB\\VID_9999&PID_0001\\C4T0123456789ABCDEF","USB\\VID_1209&PID_0001\\C4T0123456789ABCDEG"}{
+  if USBTestSerial(bad)!=""||classify(usbEvidence{instance:bad})=="usbtest"{t.Fatal("unrelated device matched")}
+ }
+}

@@ -133,9 +133,10 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   put("monitor",m,y,bw,u(32));put("sd",m+bw+gap,y,content-bw-gap,u(32))
   y+=u(32)+gap
   put("poweroff",m,y,bw,u(32));put("restart",m+bw+gap,y,content-bw-gap,u(32))
-  y+=u(32)+u(12)
- }else if s.tool==3||s.tool==4{
-  name:="monitor";if s.tool==4{name="runsd"}
+  y+=u(32)+gap
+  put("usbtest",m,y,bw,u(32));y+=u(32)+u(12)
+ }else if s.tool==3||s.tool==4||s.tool==5{
+  name:="monitor";if s.tool==4{name="runsd"};if s.tool==5{name="runusbtest"}
   put(name,m,y,min(content,u(218)),u(32))
   y+=u(32)+u(12)
  }else if s.operations{
@@ -159,7 +160,7 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   body:=bounded(s.bodyHeight+u(6),min(u(65),free/2),max(1,free-u(64)-gap))
   put("body",m,y,content,body)
   y+=body+gap
-  name:="powerlog";if s.tool==4{name="sdlog"}
+  name:="powerlog";if s.tool==4{name="sdlog"};if s.tool==5{name="usbtestlog"}
   put(name,m,y,content,max(1,nav-u(12)-y))
  }else{
   put("body",m,y,content,free)

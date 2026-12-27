@@ -1,0 +1,31 @@
+package fel
+
+import (
+ "bytes"
+ "fmt"
+ "io"
+)
+const usbTestAddress uint32=0x2000
+const usbTestSize=0x2020
+
+// LaunchUSBTest performs only FEL SRAM operations. The terminal firmware uses
+// the USB0 controller, not MMC or PMIC. No writes or retries after an uncertain
+// transaction or after EXEC: the original FEL session no longer exists.
+func LaunchUSBTest(rw io.ReadWriter,v Version,code []byte,serial string)(sent bool,err error){
+ if !v.Supported()||v.Scratchpad!=0x7e00||len(code)<32||len(code)>0x2000||len(serial)!=19||serial[:3]!="C4T"{return false,fmt.Errorf("invalid A33 SRAM USB test image/serial")}
+ for _,c:=range serial[3:]{if !(c>='0'&&c<='9'||c>='A'&&c<='F'){return false,fmt.Errorf("invalid USB test serial")}}
+ original,e:=readMemory(rw,usbTestAddress,usbTestSize);if e!=nil{return false,e}
+ image:=make([]byte,usbTestSize);copy(image,code);copy(image[0x2000:],serial)
+ if e=writeMemory(rw,usbTestAddress,image);e!=nil{return false,e}
+ got,e:=readMemory(rw,usbTestAddress,usbTestSize);if e!=nil{return false,e}
+ if !bytes.Equal(got,image){
+  // The protocol is healthy; restore the verified original, never execute.
+  if e=writeMemory(rw,usbTestAddress,original);e!=nil{return false,e}
+  restored,e:=readMemory(rw,usbTestAddress,usbTestSize)
+  if e!=nil||!bytes.Equal(restored,original){return false,fmt.Errorf("USB test image mismatch; SRAM restore unconfirmed: %v",e)}
+  return false,fmt.Errorf("USB test image mismatch; SRAM restored")
+ }
+ sent,e=execute(rw,usbTestAddress)
+ if e!=nil{return sent,fmt.Errorf("USB handoff acknowledgement: %w",e)}
+ return sent,nil
+}

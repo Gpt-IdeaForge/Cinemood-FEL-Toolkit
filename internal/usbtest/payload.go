@@ -1,0 +1,21 @@
+package usbtest
+import (
+ "crypto/rand"
+ _ "embed"
+ "encoding/base64"
+ "encoding/hex"
+ "fmt"
+ "strings"
+)
+//go:embed payload.b64
+var encoded string
+func Payload()([]byte,error){
+ b,e:=base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
+ if e!=nil||len(b)<32||len(b)>0x2000{return nil,fmt.Errorf("USB test firmware not built or invalid")}
+ return b,nil
+}
+func Serial()(string,error){
+ var b [8]byte
+ if _,e:=rand.Read(b[:]);e!=nil{return "",e}
+ return "C4T"+strings.ToUpper(hex.EncodeToString(b[:])),nil
+}

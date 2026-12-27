@@ -138,7 +138,7 @@ func Scan()(Inventory,error){
    parts:=strings.Split(instance,"\\")
    if len(parts)>=2{dev.HardwareID=parts[0]+"\\"+parts[1]}
   }
-  switch kind{case "fel":result.FEL=append(result.FEL,dev);case "adb":result.ADB=append(result.ADB,dev);case "unknown":result.Unknown=append(result.Unknown,dev)}
+  switch kind{case "fel":result.FEL=append(result.FEL,dev);case "adb":result.ADB=append(result.ADB,dev);case "unknown":result.Unknown=append(result.Unknown,dev);case "usbtest":result.USBTest=append(result.USBTest,dev)}
  }
  return result,nil
 }
