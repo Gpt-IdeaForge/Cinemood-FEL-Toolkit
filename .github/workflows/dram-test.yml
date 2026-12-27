@@ -41,3 +41,13 @@ jobs:
         run: |
           python3 -c 'import base64, hashlib, pathlib, re; s=pathlib.Path("firmware/dramtest/Cinemood-DRAM-Bench.ps1").read_text(); b=base64.b64decode(re.search(r"FromBase64String\(\x27([^\x27]+)\x27\)",s).group(1)); assert b==pathlib.Path("firmware/dramtest/out/Cinemood-DRAM-Bench.bin").read_bytes(); assert hashlib.sha256(b).hexdigest().upper() in s'
           pwsh -NoProfile -Command '$tokens=$null; $errors=$null; $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "firmware/dramtest/Cinemood-DRAM-Bench.ps1"),[ref]$tokens,[ref]$errors); if($errors.Count){$errors | Format-List; exit 1}'
+      - name: Test I-cache benchmark core and compile ARM helper
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -DHOST_TEST firmware/dramtest/bench-icache.c -o /tmp/test-icache
+          /tmp/test-icache
+          bash firmware/dramtest/build-icache.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DRAM-icache-diagnostic
+          path: firmware/dramtest/out/Cinemood-DRAM-ICache.bin
+          if-no-files-found: error
