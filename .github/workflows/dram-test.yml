@@ -1,0 +1,29 @@
+name: Experimental A33 DRAM diagnostic
+on:
+  push:
+    branches: ['experiment/dram']
+    paths:
+      - 'firmware/dramtest/**'
+      - '.github/workflows/dram-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test controller logic on an MMIO model
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -DTEST firmware/dramtest/dram.c firmware/dramtest/test_dram.c -o /tmp/test-dram
+          /tmp/test-dram
+      - name: Compile strict-alignment A33 SRAM helper
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi
+          bash firmware/dramtest/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DRAM-init-diagnostic
+          path: firmware/dramtest/out/Cinemood-DRAM-Init.bin
+          if-no-files-found: error
