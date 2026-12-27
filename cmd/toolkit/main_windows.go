@@ -174,8 +174,8 @@ func viewFor(r result) connectionView {
  switch r.state {
  case "usbtest":
   v.status=tr("●  USB Mass Storage · тест","●  USB Mass Storage · test")
-  v.detail=r.detail;v.heading=tr("USB без носителя","USB without media")
-  v.body=tr("Обнаружено тестовое устройство. Диск не предусмотрен.","Test device detected. No disk is expected.")
+  v.detail=r.detail;v.heading=tr("Тестовый диск","Test disk")
+  v.body=tr("Обнаружен USBSTOR. Проверьте диск 16 МиБ в «Управлении дисками».","USBSTOR detected. Check for a 16 MiB disk in Disk Management.")
  case "usbtest_wait":
   v.status=tr("○  Ожидаем USB","○  Waiting for USB")
   v.heading=tr("Переключение интерфейса","Switching interface")
@@ -320,7 +320,7 @@ func render(){
   case 4:
    v.heading=tr("Диагностика SD-карты","SD card diagnostics");v.body=sdBody()
   case 5:
-   v.heading=tr("USB Mass Storage — без носителя","USB Mass Storage — no media");v.body=usbTestBody()
+   v.heading=tr("USB Mass Storage — 16 МиБ, RO","USB Mass Storage — 16 MiB, RO");v.body=usbTestBody()
   }
   v.linkText="";v.linkURL="";v.adbAction=false
  }

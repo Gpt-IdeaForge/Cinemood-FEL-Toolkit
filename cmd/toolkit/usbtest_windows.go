@@ -36,20 +36,20 @@ func recordUSBTest(r result){
 func usbTestBody()string{
  if usbTestActive{return tr("Загрузка USB-помощника в SRAM. Не отключайте кабель.","Uploading the USB helper to SRAM. Do not disconnect the cable.")}
  if usbTestSession{
-  if last.state=="usbtest"{return tr("Windows обнаружила USB Mass Storage без носителя. Для возврата в FEL удерживайте «Вправо» около 3 секунд (экспериментально). Буква диска не предусмотрена.","Windows detected USB Mass Storage without media. Hold Right for about 3 seconds to return to FEL (experimental). No drive letter is expected.")}
+  if last.state=="usbtest"{return tr("Windows обнаружила USBSTOR. Проверьте диск 16 МиБ в «Управлении дисками». Не инициализируйте его. Для возврата в FEL удерживайте «Вправо» около 3 секунд.","Windows detected USBSTOR. Check for a 16 MiB disk in Disk Management. Do not initialize it. Hold Right for about 3 seconds to return to FEL.")}
   if last.state=="ready"&&!dirty{return tr("FEL снова подтверждён. Можно повторить тест или вернуться назад.","FEL is verified again. Repeat the test or go back.")}
   return tr("Ожидаем USB Mass Storage или возврат в FEL. Если удержание «Вправо» не помогло, выключите кубик и снова войдите в FEL вручную.","Waiting for USB Mass Storage or FEL re-entry. If holding Right does not help, power off and enter FEL manually.")
  }
- return tr("Тест USB Full Speed без карты и без диска. Драйвер USBSTOR должен определить съёмное устройство без носителя. Содержимое SD не затрагивается.","USB Full Speed test without a card backend or disk. USBSTOR should identify a removable device without media. SD contents are not accessed.")
+ return tr("Виртуальный диск 16 МиБ, только чтение. USB Full Speed. Без разделов, без доступа к SD. Проверьте ёмкость в «Управлении дисками».","16 MiB virtual read-only disk. USB Full Speed. No partitions or SD access. Check capacity in Disk Management.")
 }
 func queueUSBTest(){
  if page!=5||dirty||last.state!="ready"||operationActive(){return}
  g,key:=generation,last.key
- ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Запустить USB-тест без носителя? FEL временно исчезнет. Для возврата удерживайте «Вправо» около 3 секунд. При неудаче войдите в FEL вручную. SD и PMIC не используются.","Start the no-media USB test? FEL will disappear temporarily. Hold Right for about 3 seconds to return. If unsuccessful, enter FEL manually. SD and PMIC are not used.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
+ ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Запустить виртуальный диск 16 МиБ только для чтения? FEL временно исчезнет. Не инициализируйте и не форматируйте диск. Для возврата удерживайте «Вправо». SD не используется.","Start the 16 MiB read-only virtual disk? FEL will disappear temporarily. Do not initialize or format the disk. Hold Right to return. SD is not used.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
  if ans!=6||generation!=g||dirty||last.state!="ready"||last.key!=key{return}
  serial,e:=usbtest.Serial();if e!=nil{usbTestLine(e.Error());render();return}
  resetUSBTest();usbTestSerial=serial;usbTestKey=key;usbTestGeneration=g
- usbTestActive=true;usbTestLine("USB FS / MSC no medium / "+serial)
+ usbTestActive=true;usbTestLine("USB FS / MSC synthetic RO / 32768 x 512 / "+serial)
  render();maybeStartUSBTest()
 }
 func maybeStartUSBTest(){
@@ -87,7 +87,7 @@ func handleUSBTest(){
  case ev:=<-usbTestEvents:
   usbTestActive=false;usbTestStarted=false;usbTestSession=true
   if ev.rtcKnown{
-   if ev.rtc==0||ev.rtc==0x5aa5a55a{usbTestLine(fmt.Sprintf("RTC GP2 0x%08X | Right-key FEL return enabled (experimental)",ev.rtc))}else{usbTestLine(fmt.Sprintf("RTC GP2 0x%08X | Right-key return disabled: existing boot flag",ev.rtc))}
+   if ev.rtc==0||ev.rtc==0x5aa5a55a{usbTestLine(fmt.Sprintf("RTC GP2 0x%08X | Right-key FEL return enabled (451 fresh samples)",ev.rtc))}else{usbTestLine(fmt.Sprintf("RTC GP2 0x%08X | Right-key return disabled: existing boot flag",ev.rtc))}
   }
   if ev.sent{usbTestLine("EXECUTE sent; waiting for Windows USB enumeration")}
   if ev.err!=nil{usbTestLine(ev.err.Error())}

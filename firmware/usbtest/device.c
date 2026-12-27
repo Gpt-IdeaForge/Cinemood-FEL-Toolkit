@@ -1,5 +1,5 @@
-/* Stage 0.4.2: no-media USB0 + LRADC Right-key FEL return.
- * No MMC, GPIO, PMIC, or storage backend. Nonblocking EP0 + BOT polling. */
+/* Stage 0.4.3: synthetic read-only disk + verified Right-key FEL return.
+ * No MMC, GPIO, PMIC, or DRAM access. Nonblocking EP0 + BOT polling. */
 #include "bot.h"
 #include "keyhold.h"
 #include <stddef.h>
@@ -24,7 +24,7 @@ static keyhold_t keyhold;
 static uint32_t old_key_ctrl,old_key_intc;
 static unsigned keys_enabled;
 enum {WAIT_CBW,DATA_IN,WAIT_CLEAR,CSW,CSW_SENT,RESET_REQUIRED};
-static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,2,4,1,2,3,1};
+static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,3,4,1,2,3,1};
 static const uint8_t cfg[]={9,2,32,0,1,1,0,0x80,250,9,4,0,0,2,8,6,0x50,0,7,5,0x81,2,64,0,0,7,5,0x02,2,64,0,0};
 static void barrier(void){__asm__ volatile("dsb sy":::"memory");}
 static void sel(unsigned ep){R8(INDEX)=(uint8_t)ep;}
@@ -119,7 +119,7 @@ static void poll_bot(void){
  if(state==DATA_IN){
   if(offset<bot.wire){
    unsigned n=min(64,bot.wire-offset);
-   for(unsigned k=0;k<n;k++){unsigned a=offset+k;R8(4)=a<bot.actual?bot.data[a]:0;}
+   for(unsigned k=0;k<n;k++){unsigned a=offset+k;R8(4)=bot_byte(&bot,a);}
    offset+=n;barrier();R16(TXCSR)=TXMODE|1;return;
   }
   if(bot.stall_in){state=WAIT_CLEAR;halt(1,1);return;}
@@ -144,7 +144,7 @@ static void disconnect_delay(void){
  unsigned count=4000000;
  __asm__ volatile("1: subs %0,%0,#1\n bne 1b":"+r"(count)::"cc","memory");
 }
-/* No block backend, hence no writes to finish. Only after a physical
+/* Immutable synthetic disk, hence no writes to finish. Only after a physical
  * long press and verified RTC marker do we detach and reset. The real
  * boot0 must honor/consume this vendor FEL flag; no direct ROM jump. */
 static unsigned request_fel(void){
@@ -184,7 +184,7 @@ void usb_main(void){
   if(!exit_pending||state!=WAIT_CBW)poll_bot();
   if(!exit_pending&&poll_keys()){exit_pending=1;drain_polls=0;}
   // Let an outstanding BOT response finish, do not accept a new CBW.
-  // Bounded escape for a stalled host is safe ONLY in this no-media stage.
+  // Bounded escape for a stalled host is safe ONLY with this immutable synthetic test medium.
   if(exit_pending&&(!configured||state==WAIT_CBW||state==RESET_REQUIRED||++drain_polls>=1000000u)){
    if(request_fel())return_fel();
    exit_pending=0; // flag unavailable; leave USB active, require another press

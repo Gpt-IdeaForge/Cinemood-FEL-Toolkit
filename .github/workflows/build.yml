@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Test no-media SCSI BOT
+      - name: Test synthetic read-only disk SCSI BOT
         run: |
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/bot.c firmware/usbtest/test_bot.c -o /tmp/test-usb
           /tmp/test-usb
@@ -117,5 +117,5 @@ jobs:
           gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Cinemood FEL Toolkit $tag" --prerelease \
-            --notes "Experimental 0.4.x branch from v0.2.3: USB Mass Storage enumeration without media. No SD backend. Experimental Right-key hold for FEL return. / Экспериментальная ветка 0.4.x от v0.2.3: тест USB Mass Storage без носителя. Без доступа к SD. Экспериментальный возврат в FEL удержанием кнопки Вправо."
+            --notes "Experimental 0.4.x branch: 16 MiB synthetic read-only USB disk, no partitions or SD backend; shortened Right-key FEL return. / Экспериментальная ветка 0.4.x: виртуальный диск 16 МиБ только для чтения, без разделов и доступа к SD; ускорен возврат в FEL кнопкой Вправо."
 

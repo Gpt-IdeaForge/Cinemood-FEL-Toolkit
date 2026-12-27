@@ -6,12 +6,18 @@
 #define CFT_SCSI_PRODUCT "Forge USB Disk  "
 #define CFT_USB_MANUFACTURER "IdeaForge"
 #define CFT_USB_PRODUCT "IdeaForge USB Disk"
-/* No block backend, no card, no writes. A removable SCSI LUN reports no medium. */
+/* Synthetic, immutable 16 MiB medium. No allocation proportional to capacity. */
+#define CFT_DISK_BLOCKS 32768u
+#define CFT_DISK_BLOCK_SIZE 512u
+#define CFT_TEST_LBA 16u
+#define CFT_TEST_MARKER "IdeaForge CFT synthetic read-only disk: LBA 16\r\n"
+#define CFT_LAST_MARKER "IdeaForge CFT synthetic read-only disk: last LBA\r\n"
 typedef struct {
  uint8_t data[64], csw[13], key, asc;
- uint32_t wire, actual, host;
- uint8_t in, status, stall_in, stall_out, reset_after;
+ uint32_t wire, actual, host, read_lba;
+ uint8_t in, status, stall_in, stall_out, reset_after, read_blocks;
 } bot_t;
 void bot_init(bot_t *b);
 int bot_plan(bot_t *b,const uint8_t *cbw,unsigned n);
+uint8_t bot_byte(const bot_t *b,uint32_t offset);
 #endif
