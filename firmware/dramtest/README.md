@@ -131,3 +131,111 @@ automatically: cold power-cycle. Benchmark buffers overwritten.
 -Mode Both/ICache/MMU, -MiB 16/32/64/128, default 32.
 MMU enabled only during each native block, not globally.
 No SD, PMIC or clock changes. Hardware validation required.
+
+
+## D-cache V3 (этап 2c) — проверено на аппаратуре, 27.12.2026
+
+**V3 — зафиксированная проверенная версия эксперимента DRAM.** Готовый
+скрипт [Cinemood-DRAM-DCache-V3.ps1](Cinemood-DRAM-DCache-V3.ps1)
+содержит проверенный ARM-модуль, исходники — `bench-dcache-v3.c`,
+`entry-v3.S`, `bench-dcache-v3.ld`. Встроенный бинарник: 3736 байт,
+SHA-256 `5d5b0f37360ad3aa45801f441609a218cff10fa39bfa38d758a41c6b55317017`.
+Файл оставлен побайтово неизменным после аппаратных испытаний; начальный
+комментарий «untested on hardware» относится к моменту исходной сборки.
+
+После успешной инициализации DRAM в той же сессии FEL:
+```powershell
+.\Cinemood-DRAM-DCache-V3.ps1 -Apply -ProbeOnly
+```
+Если диагностика сообщает SMP=False, при явном согласии на сохранение
+ACTLR.SMP до сброса:
+```powershell
+.\Cinemood-DRAM-DCache-V3.ps1 -Apply -EnableSmp -ProbeOnly
+```
+Только после успешного зондирования, без перезапуска, выполнить:
+```powershell
+.\Cinemood-DRAM-DCache-V3.ps1 -Apply -Mode All -MiB 32
+.\Cinemood-DRAM-DCache-V3.ps1 -Apply -Mode All -MiB 128
+```
+При неподтверждённом возврате из EXEC или ошибке восстановления —
+прекратить эксперимент, холодный перезапуск, не повторять автоматически.
+
+На тестовом CINEMOOD IVI: Cortex-A7 480 МГц, L1I/L1D по 32 КиБ,
+L2 512 КиБ. ACTLR успешно изменён с 0x00006000 на 0x00006040.
+Двухуровневая таблица MMU разделяет атрибуты кода, стека и данных;
+IRQ/FIQ маскируются на время нативного вызова. Уникальные шаблоны,
+предварительное заполнение и проверка через NC исключают совпадение
+с данными предыдущего режима. Пройдены все проверки на 32 и 128 МиБ,
+включая запись, копирование и независимую проверку через NC.
+Подтверждены восстановление SCTLR/регистров трансляции, CPSR control,
+таблиц и SRAM, возврат в FEL. ACTLR.SMP при явном включении сохраняется
+до сброса. SD и PMIC не менялись.
+
+| MMU+I+D, МиБ/с | 32 МиБ | 128 МиБ |
+|---|---:|---:|
+| Запись с очисткой кеша | 453,16 | 455,24 |
+| Чтение с проверкой | 198,28 | 199,17 |
+| Копирование с очисткой кеша | 409,39 | 411,19 |
+| Чтение XOR | 433,67 | 435,65 |
+| Прогретый тест 8 КиБ | 606,56 | 609,39 |
+
+Прогретый кеш ускорил чтение относительно NC в 35,83 раза в обоих
+прогонах. Замеры нативные, без USB; CNTFRQ=0, частота таймера оценена
+по монотонным часам ПК (23 957 842 и 24 067 264 Гц). Копирование
+учитывает байты назначения. Две области по 128 МиБ, 0x48000000–0x4FFFFFFF
+и 0x50000000–0x57FFFFFF, проверены; это не полный тест 1 ГиБ.
+Приоритет дальнейшей разработки — USB Mass Storage и SD, а не повышение
+частоты CPU или оптимизация RAM. В основной toolkit V3 не интегрирована.
+
+## D-cache V3 (stage 2c) — hardware validated, 2026-12-27
+
+**V3 is the validated baseline of the DRAM experiment.** The ready-to-run
+script [Cinemood-DRAM-DCache-V3.ps1](Cinemood-DRAM-DCache-V3.ps1)
+contains the tested ARM module; sources: `bench-dcache-v3.c`,
+`entry-v3.S`, `bench-dcache-v3.ld`. Embedded binary: 3736 bytes,
+SHA-256 `5d5b0f37360ad3aa45801f441609a218cff10fa39bfa38d758a41c6b55317017`.
+The file is byte-for-byte unchanged after hardware validation; the initial
+“untested on hardware” comment refers to the original build time.
+
+After successful DRAM initialization in the same FEL session:
+```powershell
+.\Cinemood-DRAM-DCache-V3.ps1 -Apply -ProbeOnly
+```
+If diagnostics report SMP=False, with explicit acceptance that ACTLR.SMP
+will remain enabled until reset:
+```powershell
+.\Cinemood-DRAM-DCache-V3.ps1 -Apply -EnableSmp -ProbeOnly
+```
+Only after successful probing, without resetting, run:
+```powershell
+.\Cinemood-DRAM-DCache-V3.ps1 -Apply -Mode All -MiB 32
+.\Cinemood-DRAM-DCache-V3.ps1 -Apply -Mode All -MiB 128
+```
+If EXEC return or restoration is not confirmed, stop the experiment,
+cold-cycle the device, and do not retry automatically.
+
+On the test CINEMOOD IVI: Cortex-A7 at 480 MHz, L1I/L1D 32 KiB each,
+L2 512 KiB. ACTLR successfully changed from 0x00006000 to 0x00006040.
+Two-level MMU translation separates code, stack and data attributes;
+IRQ/FIQ are masked during the native call. Distinct patterns, poisoning
+and NC verification avoid matches with previous-mode data. All checks
+passed at 32 and 128 MiB, including writes, copies and independent NC
+verification. SCTLR/translation registers, CPSR control, tables and SRAM
+restoration and return to FEL were confirmed. When explicitly enabled,
+ACTLR.SMP remains set until reset. SD and PMIC settings were not changed.
+
+| MMU+I+D, MiB/s | 32 MiB | 128 MiB |
+|---|---:|---:|
+| Write including cache clean | 453.16 | 455.24 |
+| Read/verify | 198.28 | 199.17 |
+| Copy including cache clean | 409.39 | 411.19 |
+| Raw XOR read | 433.67 | 435.65 |
+| Warm 8 KiB test | 606.56 | 609.39 |
+
+Warm-cache reads were 35.83 times faster than NC in both runs. Native
+timings exclude USB; CNTFRQ=0, timer frequency estimated from the host
+monotonic clock (23,957,842 and 24,067,264 Hz). Copy rates count destination
+bytes. Two 128 MiB areas, 0x48000000–0x4FFFFFFF and 0x50000000–0x57FFFFFF,
+were verified; this is not a full 1 GiB memory test.
+Next development priority is USB Mass Storage and SD, not CPU clock
+increases or RAM optimization. V3 is not integrated into the main toolkit.
