@@ -2,7 +2,7 @@ name: Windows build
 
 on:
   push:
-    branches: ['main', 'prepare/0.5.0']
+    branches: ['main', 'prepare/0.5.1']
   workflow_dispatch:
 
 permissions:
@@ -127,4 +127,4 @@ jobs:
           gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Cinemood FEL Toolkit $tag" --prerelease \
-            --notes "128 MiB read-only RAM disk, optional FAT32 data, USB 2.0 HS-capable, FEL return by Right, SCSI eject and PMIC VBUS loss. No SD access. Physical-device validation pending. / RAM-диск 128 МиБ только для чтения, FAT32 по выбору, USB 2.0 High Speed, возврат в FEL по Вправо, SCSI-извлечению и потере VBUS. Без доступа к SD. Требуется проверка на кубике."
+            --notes "128/256/512 MiB read-only RAM disk, IdeaForge FAT32 label, two pseudorandom files, improved safe-eject and restart detection. No SD access. New sizes and eject behavior require physical validation. / RAM-диск 128/256/512 МиБ только для чтения, метка IdeaForge, два файла со случайными данными, улучшенное извлечение и обнаружение после перезапуска. Без доступа к SD. Новые размеры и извлечение требуют проверки на кубике."

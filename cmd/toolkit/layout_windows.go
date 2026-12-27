@@ -177,7 +177,8 @@ func makeLayout(s layoutSpec)map[string]uiRect{
 func placeRect(name string,r uiRect){
  if old,ok:=placed[name];ok&&old==r{return}
  placed[name]=r
- move.Call(controls[name],uintptr(r.x),uintptr(r.y),uintptr(r.w),uintptr(r.h),1)
+ h:=r.h;if name=="ramsize"{h+=units(100,layoutDPI)} // height includes dropdown list
+ move.Call(controls[name],uintptr(r.x),uintptr(r.y),uintptr(r.w),uintptr(h),1)
 }
 func placeText(name,scroll,value string,r uiRect,needed int){
  useScroll:=needed+units(3,layoutDPI)>r.h

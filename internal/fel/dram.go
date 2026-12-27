@@ -32,7 +32,18 @@ func matchDRAM(m *MMIO,profile []dramReg)(bool,error){
 // PrepareDRAM runs the exact tested initialization binary on the measured
 // A33/1 GiB DDR3L board. Caller has validated PMIC and RTC before entry.
 // This is not a generic Allwinner DRAM training algorithm.
-func PrepareDRAM(rw io.ReadWriter,v Version,code []byte)(string,error){
+func RAMSizeOK(mib int)bool{return mib==128||mib==256||mib==512}
+func ramSampleAddresses(mib int)[]uint32{
+ if !RAMSizeOK(mib){return nil}
+ a:=[]uint32{0x47ffb000,0x47ffc000}
+ for off:=0;off<mib;off+=128{
+  base:=uint32(0x48000000+off*1024*1024)
+  a=append(a,base,base+0x07fff000)
+ }
+ return a
+}
+func PrepareDRAM(rw io.ReadWriter,v Version,code []byte,mib int)(string,error){
+ if !RAMSizeOK(mib){return "",fmt.Errorf("invalid RAM disk size")}
  if !v.Supported()||v.Scratchpad!=0x7e00||len(code)!=1540||fmt.Sprintf("%x",sha256.Sum256(code))!="8620117b677535a4164ffef92d5aa8a35b9b2f9968a47385330295b99f5f6174"{return "",fmt.Errorf("unrecognized DRAM helper or unsupported A33")}
  m,e:=NewMMIO(rw,v);if e!=nil{return "",e}
  cpu,e:=matchDRAM(m,cpuProfile);if e!=nil{return "",e}
@@ -67,13 +78,13 @@ func PrepareDRAM(rw io.ReadWriter,v Version,code []byte)(string,error){
   mode="DRAM initialized"
  }
  // Small independent patterns verify RAM, including table storage and both
- // boundaries of the 128 MiB disk; never read/write SD.
- addrs:=[]uint32{0x47ffc000,0x48000000,0x4ffff000}
+ // boundaries of each 128 MiB span of the selected disk; never read/write SD.
+ addrs:=ramSampleAddresses(mib)
  patterns:=make([][]byte,len(addrs))
  for i,a:=range addrs{
   p:=make([]byte,4096);for j:=0;j<len(p);j+=4{binary.LittleEndian.PutUint32(p[j:],a^uint32(j)*0x9e3779b9)}
   patterns[i]=p;if e=writeMemory(rw,a,p);e!=nil{return "",e}
  }
  for i,a:=range addrs{p,e:=readMemory(rw,a,4096);if e!=nil{return "",e};if !bytes.Equal(p,patterns[i]){return "",fmt.Errorf("DRAM memory sample failed at %08X",a)}}
- return mode+"; 128 MiB boundary/table checks passed",nil
+ return fmt.Sprintf("%s; %d MiB boundary/table checks passed",mode,mib),nil
 }

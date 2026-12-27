@@ -20,7 +20,7 @@ var appVersion=buildinfo.Version
 var windowTitle="Cinemood FEL Toolkit v"+appVersion
 const (
  wmDestroy=2;wmClose=0x10;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorEdit=0x133;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
- idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117
+ idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118
 )
 var(
  user=syscall.NewLazyDLL("user32.dll")
@@ -156,8 +156,8 @@ func initUI(){
  add("ramro","BUTTON",0x00000002,0,0,0,1,1,font)
  add("ramfill","BUTTON",0x00010003,idRAMFill,0,0,1,1,font)
  label("ramlabel",0,0,1,1,font)
- add("ramsize","COMBOBOX",0x00200003,0,0,0,1,1,font)
- send.Call(controls["ramsize"],0x143,0,uintptr(unsafe.Pointer(w("128 MiB"))))
+ add("ramsize","COMBOBOX",0x00210003,idRAMSize,0,0,1,100,font)
+ for _,size:=range []string{"128 MiB","256 MiB","512 MiB"}{send.Call(controls["ramsize"],0x143,0,uintptr(unsafe.Pointer(w(size))))}
  send.Call(controls["ramsize"],0x14e,0,0)
  send.Call(controls["ramradio"],0xf1,1,0);send.Call(controls["ramro"],0xf1,1,0)
  label("body",0,0,1,1,font)
@@ -182,13 +182,22 @@ func viewFor(r result) connectionView {
  var v connectionView
  switch r.state {
  case "usbtest":
-  v.status=tr("●  USB Mass Storage","●  USB Mass Storage")
+  v.status=tr("●  Подключён USB-диск","●  USB disk connected")
   v.detail=r.detail;v.heading=tr("RAM-диск","RAM disk")
-  v.body=tr("Обнаружен USBSTOR. Проверьте диск 128 МиБ в «Управлении дисками».","USBSTOR detected. Check for a 128 MiB disk in Disk Management.")
+  v.body=tr("Кубик работает как USB Mass Storage. Для перехода к операциям FEL безопасно извлеките диск или удерживайте «Вправо» около 3 секунд. Данные RAM-диска будут потеряны.","The projector is in USB Mass Storage mode. To use FEL operations, safely eject the disk or hold Right for about 3 seconds. RAM disk data will be lost.")
+ case "usbtest_ejected":
+  v.status=tr("○  USB-диск извлечён","○  USB disk ejected")
+  v.detail=r.detail;v.heading=tr("Возврат в FEL","Return to FEL")
+  v.body=tr("Windows завершила работу с диском. Если FEL не появился автоматически, удерживайте «Вправо» около 3 секунд или переподключите кабель.","Windows has removed the disk. If FEL does not appear automatically, hold Right for about 3 seconds or reconnect the cable.")
+ case "usbtest_lost":
+  v.status=tr("○  USB-диск больше не обнаружен","○  USB disk no longer detected")
+  v.heading=tr("Возврат в FEL","Return to FEL")
+  v.body=tr("Если кабель отключён, подключите его снова. После безопасного извлечения при необходимости удерживайте «Вправо» около 3 секунд. Статус обновится автоматически.","If the cable is disconnected, reconnect it. After safe eject, hold Right for about 3 seconds if necessary. The status updates automatically.")
  case "usbtest_wait":
   v.status=tr("○  Ожидаем USB","○  Waiting for USB")
-  v.heading=tr("Переключение интерфейса","Switching interface")
+  v.detail=r.detail;v.heading=tr("Переключение интерфейса","Switching interface")
   v.body=tr("Ожидаем обнаружения Windows.","Waiting for Windows detection.")
+  if r.detail!=""{v.status=tr("○  USB-диск обнаружен, не активен","○  USB disk detected, inactive");v.heading=tr("Возврат в FEL","Return to FEL");v.body=tr("Если диск извлечён, удерживайте «Вправо» около 3 секунд или переподключите кабель. Статус обновится автоматически.","If the disk has been ejected, hold Right for about 3 seconds or reconnect the cable. The status updates automatically.")}
  case "ready":
   v.status=tr("●  FEL с драйвером · Allwinner A33","●  FEL with driver · Allwinner A33")
   v.detail=fmt.Sprintf("USB 1F3A:EFE8  |  WinUSB  |  SoC 0x%04X  |  FEL %d\r\nScratchpad: 0x%08X",r.ver.SoC,r.ver.Protocol,r.ver.Scratchpad)
@@ -407,20 +416,26 @@ func adbConnection(usb []winusb.Device,server []adbserver.Device)result{
  }
  return r
 }
-func scan(blocked,serial string)result{
+// A live MSC identity is independent of the GUI's launch serial. Never use
+// stale USB nodes or permit FEL commands when more than one target is present.
+func mscConnection(inv winusb.Inventory)result{
+ if len(inv.USBTest)==0{return result{}}
+ if len(inv.USBTest)>1||len(inv.FEL)>0{return result{state:"multiple",detail:"FEL / MSC: multiple devices"}}
+ d:=inv.USBTest[0]
+ if winusb.USBTestSerial(d.Instance)==""{return result{}}
+ state:="usbtest"
+ if d.Problem==47{state="usbtest_ejected"}else if d.Problem!=0||!d.Started||!strings.EqualFold(d.Service,"USBSTOR"){state="usbtest_wait"}
+ return result{state:state,detail:deviceDetail([]winusb.Device{d}),driver:d.Service,problem:d.Problem}
+}
+func scan(blocked string)result{
  inv,e:=winusb.Scan()
  if e!=nil{
   server,_:=adbserver.List()
   if len(server)>0{return adbConnection(nil,server)}
   return result{state:"scanerror",detail:e.Error()}
  }
+ if r:=mscConnection(inv);r.state!=""{return r}
  if len(inv.FEL)>1{return result{state:"multiple"}}
- if serial!=""&&len(inv.FEL)==0{
-  for _,d:=range inv.USBTest{if winusb.USBTestSerial(d.Instance)==serial{
-   state:="usbtest";if d.Problem!=0||!d.Started||!strings.EqualFold(d.Service,"USBSTOR"){state="usbtest_wait"}
-   return result{state:state,detail:deviceDetail([]winusb.Device{d}),driver:d.Service,problem:d.Problem}
-  }}
- }
  if len(inv.FEL)==0{
   server,_:=adbserver.List()
   if r:=adbConnection(inv.ADB,server);r.state!=""{return r}
@@ -479,9 +494,9 @@ func startScan(force bool){
  busy=true
  if force{lastError="";dirty=true}
  block:=lastError
- g:=generation;serial:=usbTestSerial
+ g:=generation
  go func(){
-  r:=scan(block,serial);r.generation=g;results<-r
+  r:=scan(block);r.generation=g;results<-r
  }()
  render()
 }
@@ -508,8 +523,13 @@ func tick(){
   if r.generation!=generation{if powerKind!=""&&!powerStarted{powerKind="";powerStopping=false};if sdActive&&!sdStarted{sdActive=false};startScan(true);return}
   if r.state=="blocked"&&r.key==last.key{r=last}
   if r.state=="error"{lastError=r.key}else if r.state!="blocked"&&r.key!=lastError{lastError=""}
+  if r.state=="none"&&(usbTestSeen||last.state=="usbtest"||last.state=="usbtest_ejected"||last.state=="usbtest_lost"){r.state="usbtest_lost"}
+  if usbTestSeen&&r.state=="usbtest_wait"&&r.detail!=""{
+   if usbMSCInactiveSince.IsZero(){usbMSCInactiveSince=time.Now()}else if time.Since(usbMSCInactiveSince)>=2*time.Second{r.state="usbtest_lost"}
+  }else{usbMSCInactiveSince=time.Time{}}
   last=r
   recordUSBTest(r)
+  updateMSCPage(r)
   lastCompleted=time.Now()
   if dirty{dirty=false}
   if advancePending{advancePending=false;if r.state=="ready"{page=2;clearPowerHistory()}}
@@ -542,7 +562,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   if wp!=1{layoutUI()}
   return 0
  case wmClose:
-  if usbTestActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь отправки USB-теста.","Wait for the USB test dispatch.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
+  if usbTestActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь подключения RAM-диска.","Wait for the RAM disk dispatch.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
   if sdActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь окончания диагностики SD.","Wait for the SD diagnostic to finish.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
   if powerKind!=""{
    if powerKind=="monitor"{
@@ -566,7 +586,8 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
     render();return 0
    }
   }
-  last=result{};page=1
+  if last.state=="usbtest"||last.state=="usbtest_ejected"||last.state=="usbtest_lost"{last=result{state:"usbtest_lost"}}else{last=result{}}
+  page=1
   render()
   if !busy{startScan(true)}
   return 0
@@ -599,6 +620,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   case idUSBTest:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=5;resetUSBTest();render()}
   case idRunUSBTest:queueUSBTest()
   case idRAMFill:usbFill=sendCheck();render()
+  case idRAMSize:if wp>>16==1{selectRAMSize()} // CBN_SELCHANGE
   case idPowerOff,idRestart:
    if page==2&&powerKind==""&&!dirty&&last.state=="ready"{
     g:=generation;key:=last.key;kind:="poweroff"

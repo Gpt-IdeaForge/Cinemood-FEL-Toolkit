@@ -71,3 +71,20 @@ func TestADBConnectionAlwaysActionable(t *testing.T){
  })}
  if r:=adbConnection(nil,nil);r.state!=""||len(r.targets)!=0{t.Fatal("unexpected target")}
 }
+
+func TestMSCDetectionWithoutLaunchSession(t *testing.T){
+ d:=winusb.Device{Instance:"USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF",Started:true,StatusKnown:true,Service:"USBSTOR"}
+ if r:=mscConnection(winusb.Inventory{USBTest:[]winusb.Device{d}});r.state!="usbtest"{t.Fatalf("independent disk not detected: %+v",r)}
+ if r:=mscConnection(winusb.Inventory{USBTest:[]winusb.Device{d},FEL:[]winusb.Device{{}}});r.state!="multiple"{t.Fatal("ambiguous device selection")}
+ d.Problem=47;d.Started=false
+ if r:=mscConnection(winusb.Inventory{USBTest:[]winusb.Device{d}});r.state!="usbtest_ejected"{t.Fatal("safe ejection not recognized")}
+ d.Problem=0
+ if r:=mscConnection(winusb.Inventory{USBTest:[]winusb.Device{d}});r.state!="usbtest_wait"{t.Fatal("unstarted device detected as ready")}
+}
+func TestMSCWizardReturn(t *testing.T){
+ for _,c:=range []struct{session,seen bool;state string;want bool}{
+  {true,false,"none",false},{true,false,"usbtest_wait",false},{true,true,"usbtest",false},
+  {true,true,"usbtest_lost",true},{true,true,"usbtest_ejected",true},{true,true,"ready",true},
+  {true,false,"ready",true},{false,false,"ready",false},{true,true,"scanerror",false},
+ }{if got:=mscReturnToStart(c.session,c.seen,c.state);got!=c.want{t.Errorf("%+v => %v",c,got)}}
+}

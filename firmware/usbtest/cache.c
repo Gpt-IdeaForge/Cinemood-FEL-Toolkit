@@ -1,5 +1,6 @@
 /* GPL-2.0-or-later; derived from verified V3 cache experiment. */
 #include "cache.h"
+#include "ramdisk.h"
 #define M(a) (*(volatile uint32_t *)(uintptr_t)(a))
 #define L1 0x47ffc000u
 #define L2 0x47ffb000u
@@ -19,24 +20,26 @@ static void cache(int clean){uint32_t cl=clidr(),old=csselr();dsb();for(unsigned
 
 /* terminal mode: no returning to FEL except reset. SRAM code/data is normal
  * WBWA, stack/config NC, RAM disk WBWA XN, device registers strongly ordered. */
-static uint32_t desc(unsigned i){uint32_t p=i<<20;
+static uint32_t desc(unsigned i,uint32_t end){uint32_t p=i<<20;
  if(!i)return L2|1u;
  if(i>=0x10&&i<=0x1f)return p|0x412u;
  if(i==0x47f)return p|0x1412u;
- if(i>=0x480&&i<0x500)return p|0x141eu;
+ if(i>=0x480&&i<end)return p|0x141eu;
  if(i==0xfff)return p|0x1402u;
  return 0;
 }
 static uint32_t page(unsigned i){return (i<<12)|((i>=2&&i<=4)?0x5eu:0x53u);}
-int cache_enable(void){
+int cache_enable(uint32_t blocks){
+ if(!ramdisk_size_ok(blocks))return 0;
+ uint32_t end=(RAM_BASE>>20)+(blocks>>11);
  uint32_t s=sctlr(),a=actlr();
  if(s!=0x00c52878||ttbcr()||((midr()>>4)&0xfff)!=0xc07||(mpidr()&0xffffff)||(cpsr()&0xe0)!=0xc0)return 0;
  dsb();wa(a|0x40);if(actlr()!=(a|0x40))return 0;
  for(unsigned i=0;i<256;i++)M(L2+4*i)=page(i);
- for(unsigned i=0;i<4096;i++)M(L1+4*i)=desc(i);
+ for(unsigned i=0;i<4096;i++)M(L1+4*i)=desc(i,end);
  dsb();
  for(unsigned i=0;i<256;i++)if(M(L2+4*i)!=page(i))return 0;
- for(unsigned i=0;i<4096;i++)if(M(L1+4*i)!=desc(i))return 0;
+ for(unsigned i=0;i<4096;i++)if(M(L1+4*i)!=desc(i,end))return 0;
  sync();wb(0);wt(L1);wd(1);sync();if(ttbr()!=L1||ttbcr()||dacr()!=1)return 0;
  cache(0);ws(s|0x1005);return sctlr()==(s|0x1005);
 }
