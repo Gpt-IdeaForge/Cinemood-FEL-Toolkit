@@ -6,7 +6,7 @@ trap 'rm -rf "$out"' EXIT
 arm-none-eabi-gcc -mcpu=cortex-a7 -marm -mfloat-abi=soft -Os -ffreestanding -fno-builtin -fno-stack-protector \
   -fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -nostdlib \
   -Wall -Wextra -Werror -Wno-misleading-indentation -Wl,--gc-sections,--build-id=none,-T,usb.ld \
-  start.S device.c bot.c -o "$out/usb.elf"
+  start.S device.c bot.c keyhold.c -o "$out/usb.elf"
 test -z "$(arm-none-eabi-nm -u "$out/usb.elf")"
 arm-none-eabi-objcopy -O binary "$out/usb.elf" "$out/usb.bin"
 python3 - "$out/usb.bin" <<'PY'

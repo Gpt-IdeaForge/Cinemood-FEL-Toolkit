@@ -1,6 +1,7 @@
-/* Stage 0.4.0: A33 USB0 only. No MMC, GPIO, clocks, PMIC, storage backend,
- * watchdog, or automatic exit. Nonblocking EP0 + BOT polling. */
+/* Stage 0.4.2: no-media USB0 + LRADC Right-key FEL return.
+ * No MMC, GPIO, PMIC, or storage backend. Nonblocking EP0 + BOT polling. */
 #include "bot.h"
+#include "keyhold.h"
 #include <stddef.h>
 #define BASE 0x01c19000u
 #define R8(o) (*(volatile uint8_t *)(uintptr_t)(BASE+(o)))
@@ -8,11 +9,22 @@
 enum {POWER=0x40,INDEX=0x42,VEND=0x43,TXIRQ=0x44,RXIRQ=0x46,TXIE=0x48,RXIE=0x4a,IRQ=0x4c,IE=0x50,TXMAX=0x80,TXCSR=0x82,RXMAX=0x84,RXCSR=0x86,COUNT=0x88,TXSIZE=0x90,TXADDR=0x92,RXSIZE=0x94,RXADDR=0x96,FADDR=0x98};
 #define TXMODE 0x2000u
 #define SERIAL ((volatile const char*)0x4000u)
+#define MMIO32(a) (*(volatile uint32_t *)(uintptr_t)(a))
+#define KEY_CTRL MMIO32(0x01c22800u)
+#define KEY_INTC MMIO32(0x01c22804u)
+#define KEY_INTS MMIO32(0x01c22808u)
+#define KEY_DATA MMIO32(0x01c2280cu)
+#define RTC_FEL MMIO32(0x01f00108u)
+#define FEL_FLAG 0x5aa5a55au
+#define WD_MODE MMIO32(0x01c20cb8u)
 static bot_t bot;
 static unsigned configured,addr,halt_in,halt_out,need_reset;
 static unsigned state,offset;
+static keyhold_t keyhold;
+static uint32_t old_key_ctrl,old_key_intc;
+static unsigned keys_enabled;
 enum {WAIT_CBW,DATA_IN,WAIT_CLEAR,CSW,CSW_SENT,RESET_REQUIRED};
-static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,1,4,1,2,3,1};
+static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,2,4,1,2,3,1};
 static const uint8_t cfg[]={9,2,32,0,1,1,0,0x80,250,9,4,0,0,2,8,6,0x50,0,7,5,0x81,2,64,0,0,7,5,0x02,2,64,0,0};
 static void barrier(void){__asm__ volatile("dsb sy":::"memory");}
 static void sel(unsigned ep){R8(INDEX)=(uint8_t)ep;}
@@ -116,18 +128,68 @@ static void poll_bot(void){
  if(state==CSW){put(1,bot.csw,13);barrier();R16(TXCSR)=TXMODE|1;state=CSW_SENT;return;}
  if(state==CSW_SENT){if(bot.reset_after){need_reset=1;state=RESET_REQUIRED;}else state=WAIT_CBW;}
 }
+/* Only these five KEYADC flags are W1C. IRQ delivery remains masked by
+ * startup code; the USB loop polls the fresh data-ready and release flags. */
+static void keys_init(void){
+ uint32_t flag=RTC_FEL;
+ if(flag!=0&&flag!=FEL_FLAG)return; // don't overwrite another RTC boot request
+ old_key_ctrl=KEY_CTRL;old_key_intc=KEY_INTC;
+ KEY_CTRL=0;KEY_INTC=0;KEY_INTS=0x1fu;barrier();
+ KEY_INTC=0x13u; // ADC0 data, down, up
+ KEY_CTRL=0x00c00041u; // measured stock Android setting on this CINEMOOD
+ barrier();
+ keys_enabled=1;
+}
+static void disconnect_delay(void){
+ unsigned count=4000000;
+ __asm__ volatile("1: subs %0,%0,#1\n bne 1b":"+r"(count)::"cc","memory");
+}
+/* No block backend, hence no writes to finish. Only after a physical
+ * long press and verified RTC marker do we detach and reset. The real
+ * boot0 must honor/consume this vendor FEL flag; no direct ROM jump. */
+static unsigned request_fel(void){
+ uint32_t flag=RTC_FEL;
+ if(flag!=0&&flag!=FEL_FLAG)return 0;
+ if(flag==0){RTC_FEL=FEL_FLAG;barrier();}
+ if(RTC_FEL!=FEL_FLAG)return 0; // keep MSC alive; no reset when not verified
+ return 1;
+}
+static void return_fel(void){
+ R8(POWER)=0;barrier(); // disconnect device USB pull-up
+ KEY_CTRL=0;KEY_INTC=0;KEY_INTS=0x1fu;
+ KEY_INTC=old_key_intc;KEY_CTRL=old_key_ctrl;barrier();
+ disconnect_delay();
+ WD_MODE=1;barrier(); // same A33 watchdog operation as toolkit reboot
+ for(;;){} // terminal; never continue with an uncertain reset
+}
+static unsigned poll_keys(void){
+ if(!keys_enabled)return 0;
+ unsigned flags=KEY_INTS&0x1fu,raw=KEY_DATA&0x3fu;
+ if(flags){KEY_INTS=flags;barrier();}
+ return (unsigned)keyhold_poll(&keyhold,flags,raw);
+}
 void usb_main(void){
  // Re-use the verified, powered BootROM PHY. No shared register writes.
  R8(POWER)=0;barrier();
- // Register-only finite delay; much shorter than the old volatile 20M loop.
- unsigned count=4000000;
- __asm__ volatile("1: subs %0,%0,#1\n bne 1b":"+r"(count)::"cc","memory");
+ disconnect_delay();
  R8(VEND)=0;
  R16(TXIE)=1;R16(RXIE)=0;R8(IE)=0x07;
  R8(IRQ)=0xff;R16(TXIRQ)=0xffff;R16(RXIRQ)=0xffff;
  reset();R16(TXIE)=3;R16(RXIE)=4;
+ keys_init();
  R8(POWER)=0x40;barrier(); // Full Speed, soft-connect
- for(;;){poll_control();poll_bot();}
+ unsigned exit_pending=0,drain_polls=0;
+ for(;;){
+  poll_control();
+  if(!exit_pending||state!=WAIT_CBW)poll_bot();
+  if(!exit_pending&&poll_keys()){exit_pending=1;drain_polls=0;}
+  // Let an outstanding BOT response finish, do not accept a new CBW.
+  // Bounded escape for a stalled host is safe ONLY in this no-media stage.
+  if(exit_pending&&(!configured||state==WAIT_CBW||state==RESET_REQUIRED||++drain_polls>=1000000u)){
+   if(request_fel())return_fel();
+   exit_pending=0; // flag unavailable; leave USB active, require another press
+  }
+ }
 }
 void *memset(void*p,int v,size_t n){uint8_t*d=p;while(n--)*d++=(uint8_t)v;return p;}
 void *memcpy(void*p,const void*q,size_t n){uint8_t*d=p;const uint8_t*s=q;while(n--)*d++=*s++;return p;}

@@ -9,7 +9,7 @@ const usbTestAddress uint32=0x2000
 const usbTestSize=0x2020
 
 // LaunchUSBTest performs only FEL SRAM operations. The terminal firmware uses
-// the USB0 controller, not MMC or PMIC. No writes or retries after an uncertain
+// USB0 and KEYADC, with an explicit key-triggered RTC/watchdog exit, not MMC or PMIC. No writes or retries after an uncertain
 // transaction or after EXEC: the original FEL session no longer exists.
 func LaunchUSBTest(rw io.ReadWriter,v Version,code []byte,serial string)(sent bool,err error){
  if !v.Supported()||v.Scratchpad!=0x7e00||len(code)<32||len(code)>0x2000||len(serial)!=19||serial[:3]!="C4T"{return false,fmt.Errorf("invalid A33 SRAM USB test image/serial")}
