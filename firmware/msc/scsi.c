@@ -50,11 +50,11 @@ int bot_command(disk_t *d,const io_t *io,const uint8_t *cbw,unsigned cbw_len){
    else if(c[2]==0x80){buf[1]=0x80;buf[3]=19;copy(buf+4,d->serial,19);n=23;}
    else if(c[2]==0x83){ /* ASCII T10 vendor ID, logical unit association */
     buf[1]=0x83;buf[3]=31;buf[4]=2;buf[5]=1;buf[7]=27;
-    copy(buf+8,"IdeaForg",8);copy(buf+16,d->serial,19);n=35;
+    copy(buf+8,"Forge   ",8);copy(buf+16,d->serial,19);n=35;
    }
    else{status=1;sense(d,5,0x24);break;}
   }else if(c[2]!=0){status=1;sense(d,5,0x24);break;}
-  else{buf[1]=0x80;buf[2]=5;buf[3]=2;buf[4]=31;copy(buf+8,"IdeaForg",8);copy(buf+16,"Cinemood SD RO  ",16);copy(buf+32,"0001",4);n=36;}
+  else{buf[1]=0x80;buf[2]=5;buf[3]=2;buf[4]=31;copy(buf+8,"Forge   ",8);copy(buf+16,"Cinemood SD RO  ",16);copy(buf+32,"0001",4);n=36;}
   n=min(n,be16(c+3));break;
  case 0x1a: /* MODE SENSE(6), WP=1 */
  case 0x5a: /* MODE SENSE(10), WP=1 */

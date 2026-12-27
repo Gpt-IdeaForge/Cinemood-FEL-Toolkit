@@ -18,9 +18,12 @@ func MSCSerial(instance string)string{
 // SCSI INQUIRY: exact vendor/product, not just a generic disk or shared PID.
 func mscDiskIdentity(instance string)bool{
  parts:=strings.Split(strings.ToUpper(instance),"\\")
- return len(parts)==3&&(parts[0]=="USBSTOR"||parts[0]=="SCSI")&&
- strings.HasPrefix(parts[1],"DISK&VEN_IDEAFORG&PROD_CINEMOOD_SD_RO")&&
- strings.HasPrefix(strings.TrimLeft(strings.TrimPrefix(parts[1],"DISK&VEN_IDEAFORG&PROD_CINEMOOD_SD_RO"),"_"),"&REV_")
+ if len(parts)!=3||(parts[0]!="USBSTOR"&&parts[0]!="SCSI"){return false}
+ id:=strings.Split(parts[1],"&")
+ if len(id)!=4||id[0]!="DISK"||!strings.HasPrefix(id[1],"VEN_")||!strings.HasPrefix(id[2],"PROD_")||!strings.HasPrefix(id[3],"REV_")||len(id[3])<=4{return false}
+ vendor:=strings.TrimRight(strings.TrimPrefix(id[1],"VEN_"),"_ ")
+ product:=strings.TrimRight(strings.TrimPrefix(id[2],"PROD_"),"_ ")
+ return (vendor=="FORGE"||vendor=="IDEAFORG")&&product=="CINEMOOD_SD_RO"
 }
 const MSCVerifiedKey="CFT-VERIFIED-DISK"
 const FELID = "USB\\VID_1F3A&PID_EFE8"

@@ -39,7 +39,7 @@ static void run(unsigned status,unsigned residue){
  assert(le(out+used-5)==residue);assert(out[used-1]==status);
 }
 int main(void){
- start(0x12,36,1,6);cbw[19]=36;run(0,0);assert(out[1]&0x80);assert(used==49);
+ start(0x12,36,1,6);cbw[19]=36;run(0,0);assert(out[1]&0x80);assert(used==49);assert(!memcmp(out+8,"Forge   ",8));
  start(0x1a,4,1,6);cbw[17]=0x3f;cbw[19]=4;run(0,0);assert(out[2]&0x80);
  start(0x5a,8,1,10);cbw[17]=0x3f;cbw[23]=8;run(0,0);assert(out[3]&0x80);
  start(0x25,8,1,10);run(0,0);assert(out[2]==0x27&&out[3]==0x0f&&out[6]==2&&out[7]==0);
@@ -49,7 +49,7 @@ int main(void){
  for(unsigned i=36;i<96;i++)assert(out[i]==0);
  start(0x12,255,1,6);cbw[16]=1;cbw[17]=0x83;cbw[19]=255;run(0,220);
  assert(out[1]==0x83&&out[3]==31&&out[4]==2&&out[5]==1&&out[7]==27);
- assert(!memcmp(out+16,d.serial,19));
+ assert(!memcmp(out+8,"Forge   ",8));assert(!memcmp(out+16,d.serial,19));
  start(0x12,4,1,6);cbw[19]=36;run(2,0);
  start(0x28,1024,1,10);cbw[20]=12;cbw[23]=2;run(0,0);assert(reads==2&&first_lba==12&&out[0]==12&&out[512]==13);
  start(0x28,512,1,10);cbw[19]=0x27;cbw[20]=0x10;cbw[23]=1;run(1,512);assert(!reads&&stalls==1&&d.asc==0x21);

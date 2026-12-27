@@ -142,7 +142,7 @@ static void handle_setup(const uint8_t *p){
   case 3:{
    unsigned k=v&255,len=0;const char *str=0;
    if(k==0){tmp[0]=4;tmp[1]=3;tmp[2]=9;tmp[3]=4;ep0_reply(tmp,4,n);return;}
-   if(k==1)str="IdeaForge";
+   if(k==1)str="Forge";
    if(k==2)str="Cinemood SD (Read Only)";
    if(k==3){str=disk.serial;len=19;}
    if(str){if(!len)len=slen(str);if(len<=31){tmp[0]=(uint8_t)(2+2*len);tmp[1]=3;

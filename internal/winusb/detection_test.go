@@ -29,6 +29,10 @@ func TestMassStorageTestIdentity(t *testing.T){
 func TestMassStorageDiskIdentity(t *testing.T){
  good:="USBSTOR\\DISK&VEN_IDEAFORG&PROD_CINEMOOD_SD_RO__&REV_0001\\CFT0123456789ABCDEF&0"
  if !mscDiskIdentity(good)||MSCSerial(good)!="CFT0123456789ABCDEF"{t.Fatal("CFT USBSTOR disk not detected")}
+ for _,vendor:=range []string{"FORGE","FORGE___"}{
+  id:="USBSTOR\\DISK&VEN_"+vendor+"&PROD_CINEMOOD_SD_RO__&REV_0001\\CFT0123456789ABCDEF&0"
+  if !mscDiskIdentity(id)||MSCSerial(id)!="CFT0123456789ABCDEF"{t.Fatal("Forge disk not detected")}
+ }
  for _,bad:=range []string{"USBSTOR\\DISK&VEN_OTHER&PROD_CINEMOOD_SD_RO&REV_0001\\CFT0123456789ABCDEF&0","USBSTOR\\DISK&VEN_IDEAFORG&PROD_CINEMOOD_SD_ROGUE&REV_0001\\CFT0123456789ABCDEF&0"}{
   if mscDiskIdentity(bad)||MSCSerial(bad)!=""{t.Fatal("unrelated disk accepted")}
  }
