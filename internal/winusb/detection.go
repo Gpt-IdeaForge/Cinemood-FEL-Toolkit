@@ -18,7 +18,7 @@ func MSCSerial(instance string)string{
 // SCSI INQUIRY: exact vendor/product, not just a generic disk or shared PID.
 func mscDiskIdentity(instance string)bool{
  parts:=strings.Split(strings.ToUpper(instance),"\\")
- return len(parts)==3&&parts[0]=="USBSTOR"&&
+ return len(parts)==3&&(parts[0]=="USBSTOR"||parts[0]=="SCSI")&&
  strings.HasPrefix(parts[1],"DISK&VEN_IDEAFORG&PROD_CINEMOOD_SD_RO")&&
  strings.HasPrefix(strings.TrimLeft(strings.TrimPrefix(parts[1],"DISK&VEN_IDEAFORG&PROD_CINEMOOD_SD_RO"),"_"),"&REV_")
 }
@@ -36,7 +36,7 @@ type Device struct {
  MSCVerified bool
  MSCKey string
 }
-type Inventory struct { FEL, ADB, MSC, Unknown []Device }
+type Inventory struct { FEL, ADB, MSC, MSCCandidates, Unknown []Device }
 type usbEvidence struct {
  instance, name, class, classGUID string
  hardware, compatible []string

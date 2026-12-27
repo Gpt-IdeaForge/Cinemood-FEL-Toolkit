@@ -20,7 +20,7 @@ var appVersion=buildinfo.Version
 var windowTitle="Cinemood FEL Toolkit v"+appVersion
 const (
  wmDestroy=2;wmClose=0x10;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorEdit=0x133;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
- idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idMSC=115;idRunMSC=116;idReadOnly=117
+ idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idMSC=115;idRunMSC=116;idReadOnly=117;idMSCProfile=118
 )
 var(
  user=syscall.NewLazyDLL("user32.dll")
@@ -151,6 +151,9 @@ func initUI(){
  button("runsd",idRunSD,0,0,1,1)
  button("msc",idMSC,0,0,1,1)
  button("runmsc",idRunMSC,0,0,1,1)
+ add("mscprofile","COMBOBOX",0x00210003,idMSCProfile,0,0,1,180,font)
+ send.Call(controls["mscprofile"],0x1701,5,0) // CB_SETMINVISIBLE
+ add("msclog","EDIT",0x00a10844,0,0,0,1,1,font)
  add("readonly","BUTTON",0x00000003,idReadOnly,0,0,1,1,font)
  send.Call(controls["readonly"],0x00f1,1,0) // BM_SETCHECK, checked forever
  enabled("readonly",false)
@@ -245,10 +248,12 @@ func viewFor(r result) connectionView {
   v.linkText=tr("Открыть Диспетчер устройств  ↗","Open Device Manager  ↗")
   v.linkURL="device-manager"
   v.body=tr("Windows обнаружила USB-устройство с проблемой драйвера или связи.\r\nЭто может быть не кубик. Проверьте ИД оборудования.\r\nWinUSB для FEL устанавливайте ТОЛЬКО для 1F3A:EFE8.\r\nЕсли ИД отличается, проверьте кабель и войдите в FEL кнопками.","Windows detected a USB device with a driver or connection problem.\r\nIt may not be the projector. Check its hardware IDs.\r\nInstall FEL WinUSB ONLY for 1F3A:EFE8.\r\nIf the ID differs, check the cable and enter FEL with buttons.")
- case "msc","msc_driver","msc_multiple","msc_wait":
+ case "msc","msc_driver","msc_multiple","msc_wait","msc_enum","msc_candidate":
   v.status=tr("○  USB Mass Storage · ожидание","○  USB Mass Storage · waiting")
   v.detail=r.detail
   if r.state=="msc"{v.status=tr("●  USB Mass Storage · только чтение","●  USB Mass Storage · read only")}
+  if r.state=="msc_enum"{v.status=tr("○  USBSTOR · ожидаем диск","○  USBSTOR · waiting for disk")}
+  if r.state=="msc_candidate"{v.status=tr("○  USB 1209:0001 · диск не подтверждён","○  USB 1209:0001 · disk not verified")}
   if r.state=="msc_driver"{v.status=tr("○  USB Mass Storage · драйвер не готов","○  USB Mass Storage · driver not ready")}
   if r.state=="msc_multiple"{v.status=tr("○  Несколько тестовых USB-накопителей","○  Multiple test USB storage devices")}
   v.heading=tr("Тестовый USB-накопитель","Experimental USB disk")
@@ -292,7 +297,9 @@ func render(){
  enabled("back",!operationActive())
  for _,name:=range []string{"poweroff","restart","sd","msc"}{visible(name,page==2)}
  visible("monitor",page==2||page==3);visible("runsd",page==4)
- visible("runmsc",page==5);visible("readonly",page==5)
+ visible("runmsc",page==5);visible("readonly",page==5);visible("mscprofile",page==5)
+ if page==5{renderMSCProfiles()}
+ enabled("mscprofile",page==5&&ready&&!operationActive())
  text("msc",tr("USB Mass Storage","USB Mass Storage"))
  text("runmsc",tr("Подключить накопитель","Connect USB disk"))
  if mscActive{text("runmsc",tr("Подключаем…","Connecting…"))}
@@ -329,10 +336,10 @@ func render(){
   case 5:
    v.heading=tr("USB Mass Storage (экспериментально)","USB Mass Storage (experimental)")
    v.body=mscBody(r)
-   if mscSent&&!ready&&r.state!="msc"&&r.state!="msc_driver"&&r.state!="msc_multiple"{
+   if mscSent&&!ready&&r.state!="msc"&&r.state!="msc_driver"&&r.state!="msc_multiple"&&r.state!="msc_enum"&&r.state!="msc_candidate"{
     v.status=tr("○  USB Mass Storage · ожидание","○  USB Mass Storage · waiting")
     if mscSeen{v.status=tr("○  Ожидаем возврат в FEL","○  Waiting for FEL")}else if !mscActive&&time.Since(mscWhen)>25*time.Second{v.status=tr("○  Накопитель не обнаружен","○  USB disk not detected")}
-    v.detail=""
+    if r.state!="unknown"&&r.state!="scanerror"{v.detail=""}
    }
   }
   v.linkText="";v.linkURL="";v.adbAction=false
@@ -364,8 +371,13 @@ func render(){
   log:=formatSDLog()
   if log!=lastSDLog||sdLast==nil{text("sdlog",log);lastSDLog=log}
  }
+ visible("msclog",page==5)
+ if page==5{
+  log:=formatMSCLog()
+  if log!=lastMSCLog||mscLast.started.IsZero(){text("msclog",log);lastMSCLog=log}
+ }
  renderedView=v
- renderedLog=showLog||page==4
+ renderedLog=showLog||page==4||page==5
  layoutUI()
 }
 
@@ -422,10 +434,11 @@ func scan(blocked string)result{
  if len(inv.MSC)>1{return result{state:"msc_multiple"}}
  if len(inv.MSC)==1{
   d:=inv.MSC[0];state:="msc_driver"
-  if d.MSCVerified||strings.EqualFold(d.Service,"USBSTOR")&&d.Problem==0&&(!d.StatusKnown||d.Started){state="msc"}
-  if len(inv.FEL)==0{return result{state:state,key:d.MSCKey,detail:deviceDetail(inv.MSC),driver:d.Service}}
+  if d.MSCVerified{state="msc"}else if strings.EqualFold(d.Service,"USBSTOR")&&d.Problem==0{state="msc_enum"}
+  if len(inv.FEL)==0{return result{state:state,key:d.MSCKey,detail:deviceDetail(inv.MSC),driver:d.Service,problem:d.Problem}}
  }
  if len(inv.FEL)==0{
+  if len(inv.MSCCandidates)>0{return result{state:"msc_candidate",detail:deviceDetail(inv.MSCCandidates),driver:inv.MSCCandidates[0].Service,problem:inv.MSCCandidates[0].Problem}}
   server,_:=adbserver.List()
   if r:=adbConnection(inv.ADB,server);r.state!=""{return r}
   if len(inv.Unknown)>0{return result{state:"unknown",detail:deviceDetail(inv.Unknown)}}
@@ -512,6 +525,7 @@ func tick(){
   if r.generation!=generation{if powerKind!=""&&!powerStarted{powerKind="";powerStopping=false};if sdActive&&!sdStarted{sdActive=false};startScan(true);return}
   if r.state=="blocked"&&r.key==last.key{r=last}
   if r.state=="error"{lastError=r.key}else if r.state!="blocked"&&r.key!=lastError{lastError=""}
+  if page==5{mscRecord(r)}
   if r.state=="msc"&&mscMatches(r.key){mscSeen=true}
   last=r
   lastCompleted=time.Now()
@@ -610,6 +624,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   case idRunSD:queueSD()
   case idMSC:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=5;resetMSCView();render()}
   case idRunMSC:queueMSC()
+  case idMSCProfile:if (wp>>16)&0xffff==1{selectMSCProfile()}
   case idPowerOff,idRestart:
    if page==2&&powerKind==""&&!dirty&&last.state=="ready"{
     g:=generation;key:=last.key;kind:="poweroff"
@@ -687,7 +702,7 @@ func main(){
  r,_,_:=reg.Call(uintptr(unsafe.Pointer(&wc)))
  if r==0{msgBox.Call(0,uintptr(unsafe.Pointer(w("Cannot register window"))),uintptr(unsafe.Pointer(w(windowTitle))),16);return}
  const style=windowStyle
- bounds:=clientSize(740,500)
+ bounds:=clientSize(740,555)
  mainWindow,_,_=create.Call(0,uintptr(unsafe.Pointer(name)),uintptr(unsafe.Pointer(w(windowTitle))),style,0x80000000,0x80000000,uintptr(bounds.Right-bounds.Left),uintptr(bounds.Bottom-bounds.Top),0,0,instance,0)
  if mainWindow==0{msgBox.Call(0,uintptr(unsafe.Pointer(w("Cannot create window"))),uintptr(unsafe.Pointer(w(windowTitle))),16);return}
  initUI()

@@ -133,24 +133,35 @@ func Scan()(Inventory,error){
     for _,g:=range guids{if strings.EqualFold(g,ADBGUID){ev.adbInterface=true;kind=classify(ev);break}}
    }
   }
-  if kind==""{continue}
+  candidate:=idsMatch(append(append([]string{},hardware...),instance),MSCID)
+  if kind==""&&!candidate{continue}
   dev:=Device{Instance:instance,Service:service,Name:name,HardwareID:first(hardware),GUIDs:guids,Problem:problem,StatusKnown:known,Started:flags&0x8!=0}
   if dev.HardwareID==""{
    // Show the hardware part of the instance, not the serial or instance suffix.
    parts:=strings.Split(instance,"\\")
    if len(parts)>=2{dev.HardwareID=parts[0]+"\\"+parts[1]}
   }
+  if candidate{result.MSCCandidates=append(result.MSCCandidates,dev)}
   if kind=="msc"{dev.MSCKey=MSCSerial(instance)}
   switch kind{case "fel":result.FEL=append(result.FEL,dev);case "adb":result.ADB=append(result.ADB,dev);case "msc":result.MSC=append(result.MSC,dev);case "unknown":result.Unknown=append(result.Unknown,dev)}
  }
  // USBSTOR child evidence remains valid even when Windows generates a
  // different USB instance suffix, or the USB parent has no DN_STARTED flag.
  // A matching SCSI disk must descend from the exact temporary USB VID/PID.
- collectMSCDisks(&result)
+ collectMSCDisks(&result,false)
+ collectMSCDisks(&result,true)
  return result,nil
 }
-func collectMSCDisks(inv *Inventory){
- h,_,_:=getDevs.Call(0,uintptr(unsafe.Pointer(w("USBSTOR"))),0,0x06)
+func collectMSCDisks(inv *Inventory,interfaces bool){
+ var h uintptr
+ if interfaces{
+  // Disk interface enumeration catches actual disk PDOs even when a
+  // storage driver uses a different enumerator.
+  var g guid
+  r,_,_:=parseGUID.Call(uintptr(unsafe.Pointer(w("{53F56307-B6BF-11D0-94F2-00A0C91EFB8B}"))),uintptr(unsafe.Pointer(&g)))
+  if r!=0{return}
+  h,_,_=getDevs.Call(uintptr(unsafe.Pointer(&g)),0,0,0x12)
+ }else{h,_,_=getDevs.Call(0,uintptr(unsafe.Pointer(w("USBSTOR"))),0,0x06)}
  if h==^uintptr(0){return}
  defer destroy.Call(h)
  for i:=uintptr(0);;i++{

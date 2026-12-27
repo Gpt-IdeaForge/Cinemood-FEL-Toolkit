@@ -14,8 +14,10 @@ typedef struct {
     int (*recv)(uint8_t *, uint32_t);       /* exact bulk OUT bytes */
     int (*read)(uint32_t, uint32_t, uint8_t *); /* contiguous read-only SD blocks */
     unsigned packet;                     /* negotiated bulk max packet */
+    unsigned batch;                      /* 1 (CMD17) or CFT_BATCH (CMD18) */
 } io_t;
 /* Returns 0 with CSW sent; -1 on a reset/transport failure; -2 invalid CBW,
  * requires BOT reset recovery. No block-write callback exists. */
+extern uint8_t cft_batch[CFT_BATCH*512u];
 int bot_command(disk_t *, const io_t *, const uint8_t *, unsigned);
 #endif

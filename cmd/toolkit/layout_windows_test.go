@@ -21,7 +21,7 @@ func checkLayout(t *testing.T,s layoutSpec){
   }
  }
  if s.log{
-  name:="powerlog";if s.tool==4{name="sdlog"};a,b:=plan["body"],plan[name]
+  name:="powerlog";if s.tool==4{name="sdlog"};if s.tool==5{name="msclog"};a,b:=plan["body"],plan[name]
   if b.y-a.y-a.h<units(9,s.dpi){t.Fatal("missing gap between summary and journal")}
  }
 }
@@ -79,7 +79,7 @@ func TestSeparateToolScreens(t *testing.T){
   for _,size:=range [][2]int{{650,470},{740,500},{950,700}}{
    for _,tool:=range []int{2,3,4,5}{
     h:=func(n int)int{return units(n,dpi)}
-    s:=layoutSpec{width:h(size[0]),height:h(size[1]),dpi:dpi,statusHeight:h(20),detailHeight:h(32),titleHeight:h(18),bodyHeight:h(64),operations:true,tool:tool,log:tool==3||tool==4}
+    s:=layoutSpec{width:h(size[0]),height:h(size[1]),dpi:dpi,statusHeight:h(20),detailHeight:h(32),titleHeight:h(18),bodyHeight:h(64),operations:true,tool:tool,log:tool==3||tool==4||tool==5}
     checkLayout(t,s)
     plan:=makeLayout(s)
     if tool==4{if _,ok:=plan["powerlog"];ok{t.Fatal("power journal on SD screen")};if plan["sdlog"].h<h(64){t.Fatal("SD journal too short")}}

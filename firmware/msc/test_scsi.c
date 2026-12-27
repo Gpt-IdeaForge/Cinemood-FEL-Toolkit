@@ -21,7 +21,7 @@ static int read_data(uint32_t lba,uint32_t count,uint8_t *p){
  for(unsigned i=0;i<count;i++)memset(p+i*512,(uint8_t)(lba+i),512);
  return 0;
 }
-static io_t io={send_data,recv_data,read_data,64};
+static io_t io={send_data,recv_data,read_data,64,CFT_BATCH};
 static disk_t d={.blocks=10000,.serial="CFT0123456789ABCDEF"};
 static uint8_t cbw[31];
 static uint32_t le(const uint8_t *p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
@@ -46,7 +46,8 @@ int main(void){
  start(0x28,512,1,10);cbw[19]=0x27;cbw[20]=0x10;cbw[23]=1;run(1,512);assert(!reads&&zlps==1&&d.asc==0x21);
  start(0x28,512,1,10);cbw[23]=1;fail_read=1;run(1,512);assert(reads==1&&zlps==1&&d.asc==0x11);
  start(0x28,9*512,1,10);cbw[23]=9;run(0,0);assert(reads==9&&batches==2&&out[4096]==8);
- io.packet=512;start(0x28,512,1,10);cbw[23]=1;fail_read=1;run(1,512);assert(zlps==1);
+ io.batch=1;start(0x28,9*512,1,10);cbw[23]=9;run(0,0);assert(reads==9&&batches==9&&out[4096]==8);
+ io.batch=CFT_BATCH;io.packet=512;start(0x28,512,1,10);cbw[23]=1;fail_read=1;run(1,512);assert(zlps==1);
  start(0x1b,0,0,6);cbw[19]=3;run(0,0);assert(!d.eject);
  start(0x1b,0,0,6);cbw[19]=2;fail_csw=1;assert(bot_command(&d,&io,cbw,31)==-1&&!d.eject);
  start(0x1b,0,0,6);cbw[19]=2;run(0,0);assert(d.eject);

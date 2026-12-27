@@ -35,13 +35,17 @@
 #define FADDR 0x98
 #define EP_IN 1
 #define EP_OUT 2
-#define U32(o) (*(volatile uint32_t *)(uintptr_t)(USB+(o)))
 #define TX_MODE 0x2000
 #define CFG ((volatile const uint32_t *)0x5000u)
 static disk_t disk;
 static unsigned configured,epoch,need_reset,halt_in,halt_out,pending_addr=256;
 static unsigned command_epoch,packet=64,ever_configured,exit_pending,suspended,suspend_polls;
-static uint32_t suspend_start;
+static uint32_t flags,sd_irq,sd_r1;
+static unsigned bot_seen;
+#define FLAG_HS 1u
+#define FLAG_MULTI 2u
+#define FLAG_TEST 4u
+static unsigned high_speed(void){return (flags&FLAG_HS)&&(U8(POWER)&0x10);}
 static io_t io;
 static const uint8_t dev_desc[]={18,1,0x00,0x02,0,0,0,64,0x09,0x12,0x01,0x00,0x01,0x00,1,2,3,1};
 static const uint8_t qualifier[]={10,6,0,2,0,0,0,64,1,0};
@@ -55,17 +59,10 @@ static void barrier(void){__asm__ volatile("dsb sy" ::: "memory");}
 static void sel(unsigned ep){U8(INDEX)=(uint8_t)ep;}
 static uint8_t fifo_get(unsigned ep){return U8(ep*4);}
 static void fifo_put(unsigned ep,uint8_t v){U8(ep*4)=v;}
-static void get_bytes(unsigned ep,uint8_t *p,unsigned n){
- while(ep&&n>=4){uint32_t v=U32(ep*4);p[0]=(uint8_t)v;p[1]=(uint8_t)(v>>8);p[2]=(uint8_t)(v>>16);p[3]=(uint8_t)(v>>24);p+=4;n-=4;}
- while(n--)*p++=fifo_get(ep);
-}
-static void put_bytes(unsigned ep,const uint8_t *p,unsigned n){
- while(ep&&n>=4){U32(ep*4)=(uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);p+=4;n-=4;}
- while(n--)fifo_put(ep,*p++);
-}
-static uint32_t counter(void){
- uint32_t lo,hi;__asm__ volatile("mrrc p15, 0, %0, %1, c14":"=r"(lo),"=r"(hi));(void)hi;return lo;
-}
+/* Restore the known working byte-wide USB FIFO accesses in every profile.
+ * The word-wide PIO optimization is deliberately isolated from this test. */
+static void get_bytes(unsigned ep,uint8_t *p,unsigned n){while(n--)*p++=fifo_get(ep);}
+static void put_bytes(unsigned ep,const uint8_t *p,unsigned n){while(n--)fifo_put(ep,*p++);}
 static unsigned slen(const char *p){unsigned n=0;while(p[n])n++;return n;}
 static unsigned min(unsigned a,unsigned b){return a<b?a:b;}
 static uint32_t le16(const uint8_t *p){return (uint32_t)p[0]+((uint32_t)p[1]<<8);}
@@ -75,7 +72,7 @@ static void delay_disconnect(void){
  for(volatile unsigned i=0;i<20000000u;i++)__asm__ volatile("nop");
 }
 static void endpoint_init(void){
- packet=(U8(POWER)&0x10)?512u:64u;io.packet=packet;
+ packet=high_speed()?512u:64u;io.packet=packet;
  unsigned fifo_size=packet==512?6:3;
  sel(EP_IN);U16(TXMAXP)=packet;U8(TXFIFOSZ)=(uint8_t)fifo_size;U16(TXFIFOADD)=8;
  U16(TXCSR)=TX_MODE|0x48;U16(TXCSR)=TX_MODE|0x48;U16(TXCSR)=TX_MODE;
@@ -107,13 +104,17 @@ static void handle_setup(const uint8_t *p){
   switch(v>>8){
   case 1:if((v&255)==0){ep0_reply(dev_desc,sizeof(dev_desc),n);return;}break;
   case 2:case 7:if((v&255)==0){
-   unsigned m=(U8(POWER)&0x10)?512u:64u;
+   if(!(flags&FLAG_HS)){
+    if((v>>8)==2){ep0_reply(cfg_desc,sizeof(cfg_desc),n);return;}
+    break;
+   }
+   unsigned m=high_speed()?512u:64u;
    if((v>>8)==7)m=m==512u?64u:512u;
    for(unsigned i=0;i<sizeof(cfg_desc);i++)tmp[i]=cfg_desc[i];
    tmp[1]=(uint8_t)(v>>8);tmp[22]=tmp[29]=(uint8_t)m;tmp[23]=tmp[30]=(uint8_t)(m>>8);
    ep0_reply(tmp,sizeof(cfg_desc),n);return;
   }break;
-  case 6:if((v&255)==0){ep0_reply(qualifier,sizeof(qualifier),n);return;}break;
+  case 6:if((flags&FLAG_HS)&&(v&255)==0){ep0_reply(qualifier,sizeof(qualifier),n);return;}break;
   case 3:{
    unsigned k=v&255,len=0;const char *str=0;
    if(k==0){tmp[0]=4;tmp[1]=3;tmp[2]=9;tmp[3]=4;ep0_reply(tmp,4,n);return;}
@@ -154,11 +155,11 @@ static void usb_poll(void){
  if(irq&4){reset_bus();return;} /* USB reset */
  if(ever_configured&&(irq&0x20))exit_pending=1; /* physical USB disconnect */
  if(irq&2){suspended=0;suspend_polls=0;}
- if(ever_configured&&(irq&1)){suspended=1;suspend_start=counter();suspend_polls=0;}
+ if(bot_seen&&(irq&1)){suspended=1;suspend_polls=0;}
  /* Windows can remove the USB device by suspending/disabling the port
   * without sending a SCSI eject. A long idle suspend is also an exit.
   * Resume/reset cancels it. Never exit in the middle of an SD transfer. */
- if(suspended&&((uint32_t)(counter()-suspend_start)>=24u*1000000u*15u||++suspend_polls==60000000u))exit_pending=1;
+ if(suspended&&++suspend_polls==60000000u)exit_pending=1;
  sel(0);
  uint16_t csr=U16(TXCSR);
  if(csr&0x10){U16(TXCSR)=0x80;pending_addr=256;csr=U16(TXCSR);}
@@ -202,13 +203,14 @@ static int bulk_out(uint8_t *p,uint32_t n){
 static unsigned sd_failed;
 static int sd_read(uint32_t lba,uint32_t count,uint8_t *b){
  if(sd_failed||!count||count>CFT_BATCH||lba>=disk.blocks||count>disk.blocks-lba)return -1;
+ sd_irq=sd_r1=0;
  /* Fixed CMD17/CMD18, hardware auto-CMD12 for multi-block reads.
   * No command number or write direction is accepted from the host. */
  S(0)=0x80000000u;S(0x10)=512;S(0x14)=512u*count;S(0x38)=0xffffffffu;
  S(0x1c)=lba;S(0x18)=count==1?0x80002351u:0x80003352u;barrier();
- uint32_t irq,limit=0xffffu;
+ uint32_t irq=0,limit=0xffffu;
  do{irq=S(0x38);if(irq&0xbfc2u)goto fail;if(!limit--)goto fail;}while(!(irq&4));
- if(S(0x20)&0xfdffe008u)goto fail;
+ sd_r1=S(0x20);if(sd_r1&0xfdffe008u)goto fail;
  limit=0x1fffffu;
  for(unsigned i=0;i<128u*count;){
   irq=S(0x38);if(irq&0xbfc2u)goto fail;if(!limit--)goto fail;
@@ -218,8 +220,9 @@ static int sd_read(uint32_t lba,uint32_t count,uint8_t *b){
  }
  limit=0x1fffffu;
  do{irq=S(0x38);if(irq&0xbfc2u)goto fail;if(!limit--)goto fail;}while(!(irq&(count==1?8u:0x4000u)));
- S(0x38)=irq;return 0;
+ sd_irq=irq;S(0x38)=irq;return 0;
  fail:
+ sd_irq=irq;
  /* Do not keep reading after an uncertain command. Stop a possibly active
   * multi-block transfer with the fixed abort command; require fresh FEL. */
  sd_failed=1;
@@ -229,7 +232,31 @@ static int sd_read(uint32_t lba,uint32_t count,uint8_t *b){
  }
  return -1;
 }
-static io_t io={bulk_in,bulk_out,sd_read,64};
+static io_t io={bulk_in,bulk_out,sd_read,64,1};
+static uint32_t crc32_update(uint32_t crc,const uint8_t *p,unsigned n){
+ while(n--){crc^=*p++;for(unsigned i=0;i<8;i++)crc=(crc>>1)^((0u-(crc&1u))&0xedb88320u);}
+ return crc;
+}
+/* Execute the exact MSC SD reader in FEL before USB takeover. Check both
+ * single-sector and multi-block contents against each other, not just status. */
+static void self_test(void){
+ volatile uint32_t *r=(volatile uint32_t *)0x5040u;
+ unsigned count=(flags&FLAG_MULTI)?CFT_BATCH:1;
+ uint32_t crc=0xffffffffu;
+ r[1]=0;r[2]=0;r[3]=0;r[4]=0;r[5]=0;r[6]=0;r[7]=count;
+ for(unsigned i=0;i<count;i++){
+  if(sd_read(i,1,cft_batch)){r[1]=1;goto done;}
+  crc=crc32_update(crc,cft_batch,512);
+  if(!i)r[2]=~crc;
+ }
+ r[3]=~crc;
+ if(count>1){
+  if(sd_read(0,count,cft_batch)){r[1]=2;goto done;}
+  r[4]=~crc32_update(0xffffffffu,cft_batch,count*512u);
+  if(r[3]!=r[4])r[1]=3;
+ }
+ done:r[5]=sd_irq;r[6]=sd_r1;barrier();r[0]=0x4d535450u;barrier();
+}
 static void restore_sd(void){
  static const uint32_t addrs[]={0x01c20848u,0x01c2084cu,0x01c2085cu,0x01c20864u,0x01c20060u,0x01c202c0u,0x01c20090u};
  static const uint8_t order[]={5,6,4,0,1,2,3};
@@ -237,8 +264,10 @@ static void restore_sd(void){
  for(unsigned i=0;i<7;i++){unsigned k=order[i];*(volatile uint32_t *)(uintptr_t)addrs[k]=CFG[8+k];barrier();}
 }
 int mass_main(void){
- if(CFG[0]!=0x4d534332u||CFG[1]==0){return 0;}
- disk.blocks=CFG[1];
+ if(CFG[0]!=0x4d534333u||CFG[1]==0||CFG[15]>7){return 0;}
+ flags=CFG[15];
+ disk.blocks=CFG[1];io.batch=(flags&FLAG_MULTI)?CFT_BATCH:1;
+ if(flags&FLAG_TEST){self_test();return 0;}
  volatile const char *serial=(volatile const char *)(0x5000u+8);
  for(unsigned i=0;i<19;i++)disk.serial[i]=serial[i];
  /* Reuse the BootROM peripheral PHY, release USB pull-up and re-enumerate.
@@ -249,7 +278,7 @@ int mass_main(void){
  U8(INTRUSB)=0xff;U16(INTRTX)=0xffff;U16(INTRRX)=0xffff;
  reset_bus();
  U16(INTRTXE)=(1u<<EP_IN)|1;U16(INTRRXE)=1u<<EP_OUT;
- U8(POWER)=0x60;barrier(); /* HS negotiation with FS fallback */
+ U8(POWER)=(flags&FLAG_HS)?0x60:0x40;barrier(); /* negotiated USB speed */
  for(;;){
   usb_poll();
   if(exit_pending||disk.eject)break;
@@ -260,6 +289,7 @@ int mass_main(void){
   if(n!=31){for(unsigned i=0;i<min(n,packet);i++)fifo_get(EP_OUT);U16(RXCSR)=0;need_reset=1;ep_halt(EP_IN,1);ep_halt(EP_OUT,1);continue;}
   get_bytes(EP_OUT,cbw,31);U16(RXCSR)=0;command_epoch=epoch;
   int r=bot_command(&disk,&io,cbw,31);
+  if(r==0)bot_seen=1;
   if(disk.eject||exit_pending)break;
   if(r==-2||(r==-1&&epoch==command_epoch&&configured)){
    need_reset=1;ep_halt(EP_IN,1);ep_halt(EP_OUT,1);

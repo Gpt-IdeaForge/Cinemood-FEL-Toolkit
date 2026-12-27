@@ -26,6 +26,23 @@ const magic=0x53445233
 var lbas=[3]uint32{0,16,2048}
 
 type Sector struct{LBA,CRC32 uint32; MBR,BootMagic bool}
+// BusMode is the MMC2 register readback from a live diagnostic operation.
+type BusMode struct{Hz,Width,CCU,CLKCR,WidthReg uint32;Verified bool}
+func decodeMode(ccu,clk,wide uint32)BusMode{
+ m:=BusMode{CCU:ccu,CLKCR:clk,WidthReg:wide}
+ if ccu&0x80000000!=0&&(ccu>>24)&3==0&&clk&0x10000!=0{
+  m.Hz=24000000/(1<<((ccu>>16)&3))/((ccu&15)+1)
+  if div:=clk&255;div!=0{m.Hz/=2*div}
+ }
+ switch wide&3{case 0:m.Width=1;case 1:m.Width=4;case 2:m.Width=8}
+ return m
+}
+func readMode(b Bus)(BusMode,error){
+ c,e:=b.Read32(0x01c20090);if e!=nil{return BusMode{},e}
+ k,e:=b.Read32(base+4);if e!=nil{return BusMode{},e}
+ w,e:=b.Read32(base+0xc);if e!=nil{return BusMode{},e}
+ return decodeMode(c,k,w),nil
+}
 type Result struct{
  Status,Command,Attempts,R7,OCRQuery,OCR,RINT,RCA,LastLBA,Received uint32
  CID,CSD [16]byte
@@ -38,6 +55,8 @@ type Result struct{
  SpeedMismatch bool
  HandoffRestore [7]uint32 // Original CCU/GPIO state, passed only to SRAM gadget.
  HandoffClock, HandoffWidth uint32
+ StartMode, EndMode BusMode
+ HandoffStage string
 }
 func parse(b []byte)(Result,error){
  var r Result
@@ -71,14 +90,15 @@ var fields=[]field{
  {0x01c202c0,gateBit,gateBit},
  {0x01c20090,0xffffffff,0x8002000e},
 }
-func Probe(b Bus)(Result,error){return probeCard(b,nil)}
+func Probe(b Bus)(Result,error){return probeCard(b,false,nil)}
 // Handoff leaves the verified card selected at its fastest verified default-speed clock
 // only after the terminal execution command was dispatched.
-func Handoff(b Bus,launch func(Result)(bool,error))(Result,error){
+func Handoff(b Bus,fast bool,launch func(Result)(bool,error))(Result,error){
  if launch==nil{return Result{},fmt.Errorf("missing USB storage launcher")}
- return probeCard(b,launch)
+ return probeCard(b,fast,launch)
 }
-func probeCard(b Bus,launch func(Result)(bool,error))(r Result,err error){
+func probeCard(b Bus,fast bool,launch func(Result)(bool,error))(r Result,err error){
+ r.HandoffStage="MMC2 setup"
  code,e:=base64.StdEncoding.DecodeString(probe);if e!=nil{return r,e}
  var old [7]uint32
  for i,f:=range fields{old[i],e=b.Read32(f.addr);if e!=nil{return r,e}}
@@ -125,8 +145,12 @@ func probeCard(b Bus,launch func(Result)(bool,error))(r Result,err error){
  v,e:=b.Read32(base+4);if e!=nil{return r,e}
  if v&0x300ff!=0x10000{return r,fmt.Errorf("MMC2 card clock not enabled")}
  time.Sleep(250*time.Millisecond)
+ r.HandoffStage="SD initialization / CMD17"
  data,e:=b.RunSDProbe(code);if e!=nil{return r,e}
- r,e=parse(data);if e!=nil||r.Status!=0{return r,e}
+ r,e=parse(data);r.HandoffStage="SD initialization / CMD17";if e!=nil||r.Status!=0{return r,e}
+ r.StartMode,e=readMode(b);if e!=nil{return r,e}
+ if r.StartMode.Hz!=400000||r.StartMode.Width!=1{return r,fmt.Errorf("initial MMC2 mode mismatch: %d Hz / %d bits",r.StartMode.Hz,r.StartMode.Width)}
+ r.StartMode.Verified=true;r.EndMode=r.StartMode
  changeClock:=func(hz uint32)error{
    var value uint32
    switch hz{case 12000000:value=0x80000001;case 24000000:value=0x80000000;default:return fmt.Errorf("unsupported test clock")}
@@ -148,19 +172,25 @@ func probeCard(b Bus,launch func(Result)(bool,error))(r Result,err error){
    extra,ok:=b.(extraBus);if !ok{return r,fmt.Errorf("readback helper unavailable")}
    detail,e:=base64.StdEncoding.DecodeString(detailCode);if e!=nil{return r,e}
    rca:=r.RCA&0xffff0000
+   if fast{
+   r.HandoffStage="SCR / SD status"
    // Read SCR before switching to four bits. No SD data is written.
    data,_,e:=extra.RunSDExtra(detail,0,rca,0,0);if e!=nil{return r,e}
    x,e:=parseExtra(data);if e!=nil{return r,e}
    if x.status!=0||x.valid!=7{return r,fmt.Errorf("SD register read failed (CMD%d status %d)",x.command,x.status)}
    if x.scr[1]&4!=0{
+    r.HandoffStage="ACMD6 width switch"
     data,_,e=extra.RunSDExtra(detail,2,rca,0,0);if e!=nil{return r,e}
     x,e=parseExtra(data);if e!=nil{return r,e}
     if x.status!=0||x.valid!=8{return r,fmt.Errorf("SD bus width switch failed (CMD%d status %d)",x.command,x.status)}
     r.HandoffWidth=4
    }
+   }
    hz:=uint32(12000000)
-   if r.TransferHz()>=24000000{hz=24000000}
+   if fast&&r.TransferHz()>=24000000{hz=24000000}
+   r.HandoffStage="MMC2 clock switch"
    if e=changeClock(hz);e!=nil{return r,e}
+   r.HandoffStage="CMD17 CRC readback"
    // Verify the exact clock/bus mode the USB gadget will inherit.
    check,_,e:=extra.RunSDExtra(detail,1,rca,0,512);if e!=nil{return r,e}
    x,e=parseExtra(check);if e!=nil{return r,e}
@@ -168,9 +198,22 @@ func probeCard(b Bus,launch func(Result)(bool,error))(r Result,err error){
    if _,e=firstSectorCRC(&r,0,x.first[:]);e!=nil{return r,e}
    r.HandoffClock=hz
   }
+  r.HandoffStage="MMC2 mode readback"
+  r.EndMode,e=readMode(b);if e!=nil{return r,e}
+  if r.EndMode.Hz!=r.HandoffClock||r.EndMode.Width!=r.HandoffWidth{return r,fmt.Errorf("MMC2 mode readback mismatch: %d Hz / %d bits",r.EndMode.Hz,r.EndMode.Width)}
+  r.EndMode.Verified=true
+  r.HandoffStage="SD handoff ready"
   handed,e=launch(r)
   return r,e
  }
- if extra,ok:=b.(extraBus);ok{e=extend(&r,extra,changeClock)}
+ if extra,ok:=b.(extraBus);ok{
+  e=extend(&r,extra,changeClock)
+  if e!=nil{return r,e}
+  r.EndMode,e=readMode(b);if e!=nil{return r,e}
+  if len(r.Speeds)>0{
+   last:=r.Speeds[len(r.Speeds)-1]
+   r.EndMode.Verified=r.ExtraFailure==nil&&!r.SpeedMismatch&&r.EndMode.Hz==last.Hz&&r.EndMode.Width==last.Width
+  }
+ }
  return r,e
 }

@@ -173,8 +173,20 @@ func formatCardDetails(b *strings.Builder,r sd.Result){
  line("\r\nТестовые секторы","\r\nTest sectors")
 }
 
+func formatBusMode(m sd.BusMode)string{
+ state:=tr("не подтверждён чтением","not verified by read")
+ if m.Verified{state=tr("подтверждён чтением","verified by read")}
+ return fmt.Sprintf(tr("%.3f МГц / %d бит — %s | CCU %08X | CLKCR %08X | WIDTH %08X","%.3f MHz / %d bit — %s | CCU %08X | CLKCR %08X | WIDTH %08X"),float64(m.Hz)/1e6,m.Width,state,m.CCU,m.CLKCR,m.WidthReg)
+}
 func formatExtended(b *strings.Builder,r sd.Result){
  line:=func(ru,en string,args ...any){fmt.Fprintf(b,tr(ru,en)+"\r\n",args...)}
+ if r.StartMode.Hz!=0{
+  line("\r\nРежим MMC2 (фактические регистры)","\r\nMMC2 mode (actual register readback)")
+  line("Начальный: %s","Initial: %s",formatBusMode(r.StartMode))
+  if r.EndMode.Hz!=0{line("Последний измеренный: %s","Last measured: %s",formatBusMode(r.EndMode))}
+  line("SD Default Speed; CMD6 High Speed не переключался.","SD Default Speed; CMD6 High Speed switch was not used.")
+  line("Диагностика временно настраивает MMC2, затем восстанавливает его регистры. Это не режим Android.","Diagnostics configure MMC2 temporarily and then restore its registers. This is not Android's operating mode.")
+ }
  if r.Boot.Present{
   line("\r\nЗагрузчик boot0 (LBA 16)","\r\nBootloader boot0 (LBA 16)")
   line("eGON.BT0 | длина %d байт | сохранённая сумма %08X","eGON.BT0 | length %d bytes | stored sum %08X",r.Boot.Length,r.Boot.Stored)

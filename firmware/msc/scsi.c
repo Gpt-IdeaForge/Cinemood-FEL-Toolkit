@@ -19,7 +19,7 @@ static int write_like(uint8_t op){
   return 1;
  default:return 0;}
 }
-static uint8_t batch[CFT_BATCH*512u] __attribute__((aligned(4)));
+uint8_t cft_batch[CFT_BATCH*512u] __attribute__((aligned(4)));
 int bot_command(disk_t *d,const io_t *io,const uint8_t *cbw,unsigned cbw_len){
  if(cbw_len!=31||le32(cbw)!=0x43425355||cbw[12]&0x7f||cbw[13]!=0||
     cbw[14]<1||cbw[14]>16||le32(cbw+8)>CFT_MAX_TRANSFER)return -2;
@@ -83,9 +83,9 @@ int bot_command(disk_t *d,const io_t *io,const uint8_t *cbw,unsigned cbw_len){
   if(count&&(lba>=d->blocks||count>d->blocks-lba)){status=1;sense(d,5,0x21);}
   else if(count>CFT_MAX_TRANSFER/512u||host!=count*512u||(host&&!in)){status=2;sense(d,5,0x24);}
   else for(uint32_t i=0;i<count;){
-   uint32_t k=min(CFT_BATCH,count-i);
-   if(io->read(lba+i,k,batch)){status=1;sense(d,3,0x11);break;}
-   if(io->send(batch,k*512u))return -1;
+   uint32_t k=min(io->batch==CFT_BATCH?CFT_BATCH:1u,count-i);
+   if(io->read(lba+i,k,cft_batch)){status=1;sense(d,3,0x11);break;}
+   if(io->send(cft_batch,k*512u))return -1;
    sent+=k*512u;i+=k;
   }
  }else if(!status&&n){
