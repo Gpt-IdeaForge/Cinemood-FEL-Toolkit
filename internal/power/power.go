@@ -111,3 +111,14 @@ func(p *Controller) CheckSDRail()error{
  if enable&2==0||v&0x1f!=0x0e{return fmt.Errorf("DCDC1 configuration differs from expected 3.0 V (0x10=%02X, 0x21=%02X); PMIC unchanged",enable,v)}
  return nil
 }
+
+// CheckDRAMRail checks the measured CINEMOOD IVI DDR3L configuration and
+// actual VBUS-present status. No PMIC data registers are modified.
+func(p *Controller) CheckDRAMRail()error{
+ enable,e:=p.read(0x10);if e!=nil{return e}
+ v,e:=p.read(0x25);if e!=nil{return e}
+ if enable&0x20==0||v&0x1f!=7{return fmt.Errorf("DCDC5 profile differs from 1.35 V (0x10=%02X, 0x25=%02X); PMIC unchanged",enable,v)}
+ input,e:=p.read(0);if e!=nil{return e}
+ if input&0x20==0{return fmt.Errorf("PMIC VBUS not present (0x00=%02X); cannot arm cable removal detection",input)}
+ return nil
+}

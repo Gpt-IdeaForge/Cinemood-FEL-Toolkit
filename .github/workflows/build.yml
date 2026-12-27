@@ -2,14 +2,14 @@ name: Windows build
 
 on:
   push:
-    branches: [main]
+    branches: ['main', 'prepare/0.5.0']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-release-main
+  group: windows-release-05-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -17,19 +17,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Test SCSI BOT read-only rules
+        with:
+          fetch-depth: 2
+      - name: Test read-only SCSI BOT
         run: |
-          gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/msc/scsi.c firmware/msc/test_scsi.c -o /tmp/test-msc
-          /tmp/test-msc
-      - name: Build ARM SRAM USB gadget
+          gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/bot.c firmware/usbtest/test_bot.c -o /tmp/test-usb
+          /tmp/test-usb
+      - name: Test LRADC long-press logic
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/keyhold.c firmware/usbtest/test_keyhold.c -o /tmp/test-keyhold
+          /tmp/test-keyhold
+      - name: Test FAT32 RAM disk and SCSI read bounds/eject
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/{bot,ramdisk,test_ramdisk}.c -o /tmp/test-ramdisk
+          /tmp/test-ramdisk
+      - name: Verify tested DRAM initialization helper
+        run: |
+          base64 -d internal/usbtest/dram_init.b64 > /tmp/dram-init.bin
+          echo "8620117b677535a4164ffef92d5aa8a35b9b2f9968a47385330295b99f5f6174  /tmp/dram-init.bin" | sha256sum --check
+      - name: Build ARM SRAM USB RAM disk gadget
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi
-          bash firmware/msc/build.sh
+          bash firmware/usbtest/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: msc-native-payload
-          path: internal/msc/payload.b64
+          name: usb-test-payload
+          path: internal/usbtest/payload.b64
           if-no-files-found: error
   build:
     needs: native
@@ -43,8 +57,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: msc-native-payload
-          path: internal/msc
+          name: usb-test-payload
+          path: internal/usbtest
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -113,5 +127,4 @@ jobs:
           gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Cinemood FEL Toolkit $tag" --prerelease \
-            --notes "Windows x64 portable preview. Download the EXE directly. No installation required. / Портативная предварительная версия Windows x64. Скачайте EXE напрямую. Установка не требуется."
-
+            --notes "128 MiB read-only RAM disk, optional FAT32 data, USB 2.0 HS-capable, FEL return by Right, SCSI eject and PMIC VBUS loss. No SD access. Physical-device validation pending. / RAM-диск 128 МиБ только для чтения, FAT32 по выбору, USB 2.0 High Speed, возврат в FEL по Вправо, SCSI-извлечению и потере VBUS. Без доступа к SD. Требуется проверка на кубике."

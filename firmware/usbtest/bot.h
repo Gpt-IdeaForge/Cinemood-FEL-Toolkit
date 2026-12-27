@@ -1,0 +1,26 @@
+#ifndef CFT_BOT_H
+#define CFT_BOT_H
+#include <stdint.h>
+/* Stable identity; never encode medium presence or write protection in names. */
+#define CFT_SCSI_VENDOR "Idea    "
+#define CFT_SCSI_PRODUCT "Forge USB Disk  "
+#define CFT_USB_MANUFACTURER "IdeaForge"
+#define CFT_USB_PRODUCT "IdeaForge USB Disk"
+/* Synthetic, immutable 16 MiB medium. No allocation proportional to capacity. */
+#define CFT_DISK_BLOCKS 32768u
+#define CFT_DISK_BLOCK_SIZE 512u
+#define CFT_TEST_LBA 16u
+#define CFT_TEST_MARKER "IdeaForge CFT synthetic read-only disk: LBA 16\r\n"
+#define CFT_LAST_MARKER "IdeaForge CFT synthetic read-only disk: last LBA\r\n"
+typedef struct {
+ uint8_t data[64], csw[13], key, asc;
+ uint32_t wire, actual, host, read_lba, blocks;
+ const uint8_t *medium;
+ uint8_t in, status, stall_in, stall_out, reset_after, read_blocks, eject;
+} bot_t;
+void bot_init(bot_t *b);
+void bot_medium(bot_t *b,const uint8_t *medium,uint32_t blocks);
+const uint8_t *bot_payload(const bot_t *b,uint32_t offset,uint32_t n);
+int bot_plan(bot_t *b,const uint8_t *cbw,unsigned n);
+uint8_t bot_byte(const bot_t *b,uint32_t offset);
+#endif

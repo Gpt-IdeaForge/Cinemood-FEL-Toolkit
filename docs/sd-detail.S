@@ -2,8 +2,7 @@
  * CINEMOOD A33 selected-card, read-only extension. No SD write commands.
  * Code 0x2000, result 0x2600.., config at 0x26c0, scratch data at 0x2700.
  * op 0 = card status/SCR/SD status, op 1 = sequential CMD17 reads + word sum,
- * op 2/5 = select 4/1-bit bus; op 3/4 = CMD6 check/switch High Speed.
- * Only volatile card settings are changed; no media writes.
+ * op 2 = select 4-bit bus (volatile card setting, no media change).
  * Only called after the original probe has selected the card.
  */
 .syntax unified
@@ -26,12 +25,6 @@ sram_probe:
     beq .Lread_init
     cmp r0,#2
     beq .Lwide
-    cmp r0,#5
-    beq .Lwide
-    cmp r0,#3
-    beq .Lswitch
-    cmp r0,#4
-    beq .Lswitch
     mov r2,#14
     b .Lfinish
 
@@ -103,9 +96,7 @@ sram_probe:
     mov r8,#6
     movw r0,#0x0146
     movt r0,#0x8000
-    ldr r1,[r5,#0xc0]
-    cmp r1,#2
-    movne r1,#0
+    mov r1,#2
     adr lr,.Lc8
     b .Lsend
 .Lc8:
@@ -116,37 +107,10 @@ sram_probe:
 .Lc9:
     cmp r2,#0
     bne .Lfinish
-    ldr r0,[r5,#0xc0]
-    cmp r0,#2
-    moveq r0,#1
-    movne r0,#0
-    str r0,[r4,#0x0c] /* host width follows card */
+    mov r0,#1
+    str r0,[r4,#0x0c] /* host 4 bit */
     dsb sy
     mov r3,#8
-    str r3,[r5,#36]
-    b .Lsuccess
-
-/* Plain CMD6 (not ACMD6): group 1 function 1, all others unchanged.
- * Return the complete 64-byte Switch Function Status for host validation.
- * Both CHECK and SWITCH are read-data commands; no sector writes.
- */
-.Lswitch:
-    mov r6,#64
-    movw r10,#0x2780
-    mov r8,#6
-    movw r0,#0x2346
-    movt r0,#0x8000
-    movw r1,#0xfff1
-    movt r1,#0x00ff
-    ldr r3,[r5,#0xc0]
-    cmp r3,#4
-    orreq r1,r1,#0x80000000
-    adr lr,.Lswitch_done
-    b .Ldata
-.Lswitch_done:
-    cmp r2,#0
-    bne .Lfinish
-    mov r3,#16
     str r3,[r5,#36]
     b .Lsuccess
 

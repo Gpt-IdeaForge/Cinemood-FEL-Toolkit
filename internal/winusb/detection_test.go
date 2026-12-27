@@ -18,22 +18,10 @@ func TestClassify(t *testing.T){
  }{t.Run(c.name,func(t *testing.T){if got:=classify(c.e);got!=c.expect{t.Errorf("got %q want %q",got,c.expect)}})}
 }
 
-func TestMassStorageTestIdentity(t *testing.T){
- good:="USB\\VID_1209&PID_0001\\CFT0123456789ABCDEF"
- if MSCSerial(good)!="CFT0123456789ABCDEF"||classify(usbEvidence{instance:good})!="msc"{t.Fatal("CFT USB disk not detected")}
- for _,bad:=range []string{"USB\\VID_1209&PID_0001\\OTHER","USB\\VID_1209&PID_0001\\CFT0123456789ABCDEG","USB\\VID_1209&PID_0002\\CFT0123456789ABCDEF"}{
-  if MSCSerial(bad)!=""||classify(usbEvidence{instance:bad})=="msc"{t.Fatal("unrelated device classified as CFT disk")}
- }
-}
-
-func TestMassStorageDiskIdentity(t *testing.T){
- good:="USBSTOR\\DISK&VEN_IDEAFORG&PROD_CINEMOOD_SD_RO__&REV_0001\\CFT0123456789ABCDEF&0"
- if !mscDiskIdentity(good)||MSCSerial(good)!="CFT0123456789ABCDEF"{t.Fatal("CFT USBSTOR disk not detected")}
- for _,vendor:=range []string{"FORGE","FORGE___"}{
-  id:="USBSTOR\\DISK&VEN_"+vendor+"&PROD_CINEMOOD_SD_RO__&REV_0001\\CFT0123456789ABCDEF&0"
-  if !mscDiskIdentity(id)||MSCSerial(id)!="CFT0123456789ABCDEF"{t.Fatal("Forge disk not detected")}
- }
- for _,bad:=range []string{"USBSTOR\\DISK&VEN_OTHER&PROD_CINEMOOD_SD_RO&REV_0001\\CFT0123456789ABCDEF&0","USBSTOR\\DISK&VEN_IDEAFORG&PROD_CINEMOOD_SD_ROGUE&REV_0001\\CFT0123456789ABCDEF&0"}{
-  if mscDiskIdentity(bad)||MSCSerial(bad)!=""{t.Fatal("unrelated disk accepted")}
+func TestUSBTestIdentity(t *testing.T){
+ id:="USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF"
+ if USBTestSerial(id)!="C4T0123456789ABCDEF"||classify(usbEvidence{instance:id})!="usbtest"{t.Fatal("test USB not recognized")}
+ for _,bad:=range []string{"USB\\VID_1209&PID_0001\\CFT0123456789ABCDEF","USB\\VID_9999&PID_0001\\C4T0123456789ABCDEF","USB\\VID_1209&PID_0001\\C4T0123456789ABCDEG"}{
+  if USBTestSerial(bad)!=""||classify(usbEvidence{instance:bad})=="usbtest"{t.Fatal("unrelated device matched")}
  }
 }

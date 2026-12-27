@@ -1,0 +1,6 @@
+#ifndef CFT_CACHE_H
+#define CFT_CACHE_H
+#include <stdint.h>
+int cache_enable(void);
+uint32_t timer32(void);
+#endif

@@ -25,7 +25,7 @@ var(
  sdLast *sdEvent
  lastSDLog string
 )
-func operationActive()bool{return powerKind!=""||sdActive||mscActive}
+func operationActive()bool{return powerKind!=""||sdActive||usbTestActive}
 func queueSD(){
  if page!=4||dirty||last.state!="ready"||operationActive(){return}
  sdActive=true;sdStarted=false;sdLast=nil;lastSDLog=""
@@ -173,36 +173,8 @@ func formatCardDetails(b *strings.Builder,r sd.Result){
  line("\r\nТестовые секторы","\r\nTest sectors")
 }
 
-func formatBusMode(m sd.BusMode)string{
- state:=tr("не подтверждён чтением","not verified by read")
- if m.Verified{state=tr("подтверждён чтением","verified by read")}
- mode:=fmt.Sprintf(tr("%.3f МГц / %d бит — %s | CCU %08X | CLKCR %08X | WIDTH %08X","%.3f MHz / %d bit — %s | CCU %08X | CLKCR %08X | WIDTH %08X"),float64(m.Hz)/1e6,m.Width,state,m.CCU,m.CLKCR,m.WidthReg)
- if m.PLL!=0{mode+=fmt.Sprintf(" | PLL %08X",m.PLL)}
- return mode
-}
 func formatExtended(b *strings.Builder,r sd.Result){
  line:=func(ru,en string,args ...any){fmt.Fprintf(b,tr(ru,en)+"\r\n",args...)}
- if r.StartMode.Hz!=0{
-  line("\r\nРежим MMC2 (фактические регистры)","\r\nMMC2 mode (actual register readback)")
-  line("Начальный: %s","Initial: %s",formatBusMode(r.StartMode))
-  if r.EndMode.Hz!=0{line("Последний измеренный: %s","Last measured: %s",formatBusMode(r.EndMode))}
-  switch r.PLLStatus{
-  case "locked":line("PLL_PERIPH 600 МГц: захват подтверждён; доступны 25/50 МГц.","PLL_PERIPH 600 MHz: lock confirmed; 25/50 MHz available.")
-  case "not-600mhz":line("PLL_PERIPH не настроен на 600 МГц: 25/50 МГц пропущены, PLL не перенастраивался.","PLL_PERIPH is not configured for 600 MHz: 25/50 MHz skipped; PLL was not retuned.")
-  case "unlocked":line("PLL_PERIPH: нет подтверждения захвата; 25/50 МГц пропущены.","PLL_PERIPH: lock not confirmed; 25/50 MHz skipped.")
-  }
-  switch r.HighSpeedStatus{
-  case "selected":line("CMD6: карта подтвердила SD High Speed (SDR, до 50 МГц).","CMD6: card confirmed SD High Speed (SDR, up to 50 MHz).")
-  case "no-cmd6":line("CMD6 не заявлен в CSD/SCR; High Speed пропущен.","CMD6 not advertised in CSD/SCR; High Speed skipped.")
-  case "unsupported":line("CMD6: High Speed не поддерживается картой.","CMD6: High Speed unsupported by card.")
-  case "busy":line("CMD6: функция High Speed занята; переключение пропущено.","CMD6: High Speed function busy; switch skipped.")
-  case "not-selected":line("CMD6: High Speed не подтверждён; повышенная частота не используется.","CMD6: High Speed not confirmed; higher clock not used.")
-  }
-  if r.SwitchCheckValid{line("CMD6 CHECK: %X","CMD6 CHECK: %X",r.SwitchCheck)}
-  if r.SwitchResultValid{line("CMD6 SWITCH: %X","CMD6 SWITCH: %X",r.SwitchResult)}
-  line("UHS (1,8 В), DDR и 8-битный eMMC не тестируются.","UHS (1.8 V), DDR and 8-bit eMMC are not tested.")
-  line("Диагностика временно настраивает MMC2, затем восстанавливает его регистры. Это не режим Android.","Diagnostics configure MMC2 temporarily and then restore its registers. This is not Android's operating mode.")
- }
  if r.Boot.Present{
   line("\r\nЗагрузчик boot0 (LBA 16)","\r\nBootloader boot0 (LBA 16)")
   line("eGON.BT0 | длина %d байт | сохранённая сумма %08X","eGON.BT0 | length %d bytes | stored sum %08X",r.Boot.Length,r.Boot.Stored)
@@ -214,11 +186,8 @@ func formatExtended(b *strings.Builder,r sd.Result){
  if len(r.Speeds)>0{
   line("\r\nСкорость чтения (CMD17, PIO, начиная с LBA 0)","\r\nRead speed (CMD17, PIO, starting at LBA 0)")
   for _,s:=range r.Speeds{
-   timing:="Default Speed";if s.HighSpeed{timing="High Speed"}
-   line("%s | %.3f МГц | %d бит | %d КиБ | %.3f с | %.1f КБ/с (%.3f МБ/с) | SUM %08X | CRC32 LBA 0: %08X","%s | %.3f MHz | %d bit | %d KiB | %.3f s | %.1f KB/s (%.3f MB/s) | SUM %08X | CRC32 LBA 0: %08X",timing,float64(s.Hz)/1e6,s.Width,s.Bytes/1024,s.Elapsed.Seconds(),s.KBps(),s.KBps()/1000,s.Sum,s.FirstCRC)
-   line("  %s","  %s",formatBusMode(s.Mode))
+   line("%.3f МГц | %d бит | %d КиБ | %.3f с | %.1f КБ/с (%.3f МБ/с) | SUM %08X | CRC32 LBA 0: %08X","%.3f MHz | %d bit | %d KiB | %.3f s | %.1f KB/s (%.3f MB/s) | SUM %08X | CRC32 LBA 0: %08X",float64(s.Hz)/1e6,s.Width,s.Bytes/1024,s.Elapsed.Seconds(),s.KBps(),s.KBps()/1000,s.Sum,s.FirstCRC)
   }
-  line("Неподдерживаемые режимы пропускаются; при ошибке дальнейшие тесты прекращаются.","Unsupported modes are skipped; on error further tests stop.")
   line("Время от FEL EXEC до получения подтверждённого результата; включает обмен USB, без передачи всего массива в ПК.","Time from FEL EXEC to verified completion; includes USB overhead, without transferring the full data array to PC.")
   if r.SpeedMismatch{line("ВНИМАНИЕ: суммы одинаковых диапазонов при разных частотах различаются.","WARNING: sums differ for the same range at different clock rates.")}
  }

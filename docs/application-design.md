@@ -37,7 +37,7 @@ Continuously detect device changes, without automatically rebooting or installin
 
 ## Screen 2 — Operations / Экран 2 — Операции
 
-The preview implements power monitoring, PMIC shutdown, A33 watchdog reset and a read-only SD diagnostic with card registers, three test sectors, boot0 checksum and read-speed estimates, plus an experimental SRAM-only USB Mass Storage gadget (read-only). / В preview реализованы мониторинг питания, выключение PMIC, сброс A33 через watchdog и проверка SD только на чтение: регистры карты, три сектора, сумма boot0 и оценка скорости чтения; экспериментальный USB Mass Storage из SRAM только для чтения.
+The preview implements power monitoring, PMIC shutdown, A33 watchdog reset and a read-only SD diagnostic with card registers, three test sectors, boot0 checksum and read-speed estimates. / В preview реализованы мониторинг питания, выключение PMIC, сброс A33 через watchdog и проверка SD только на чтение: регистры карты, три сектора, сумма boot0 и оценка скорости чтения.
 
 Keep the connection status, selected device, processor, and storage readiness visible. Show the real current mode (FEL or a verified temporary helper/USB Mass Storage); do not retain a stale FEL indicator after a mode change.
 

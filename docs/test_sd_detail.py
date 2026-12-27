@@ -25,19 +25,19 @@ def run(mode, length=0, fault=None, start=16):
         if a==BASE+0x38:irq=0;return
         if a==BASE+0x1c:arg=x;return
         if a==BASE+0x18:
-            assert x in [0x8000014d,0x80000177,0x80002373,0x8000234d,0x80000146,0x80002346,0x80002351],hex(x)
+            assert x in [0x8000014d,0x80000177,0x80002373,0x8000234d,0x80000146,0x80002351],hex(x)
             last=x&63;cmds.append((x,arg));irq=4;n=0;fifo=0
             if x==0x8000014d:assert arg==0x13880000;resp=0x900
             elif last==55:assert arg==0x13880000;resp=0x900 if fault=='app' else 0x920
-            elif x==0x80000146:assert arg==(2 if mode==2 else 0);resp=0x900
+            elif last==6:assert arg==2;resp=0x900
             else:
                 n=mem[BASE+0x14]
-                assert (last==51 and arg==0 and n==8) or (last==13 and arg==0 and n==64) or (last==17 and arg>=start and n==512) or (last==6 and arg==(0x00fffff1 if mode==3 else 0x80fffff1) and n==64)
+                assert (last==51 and arg==0 and n==8) or (last==13 and arg==0 and n==64) or (last==17 and arg>=start and n==512)
                 resp=0x40000900 if fault=='r1' or (fault=='second' and arg==start+1) else 0x900
             if fault=='cmd' and last==13:irq=0
             return
         if a in (BASE,BASE+0x10,BASE+0x14,BASE+0xc):
-            assert (a==BASE and x==0x80000000) or (a in (BASE+0x10,BASE+0x14) and x in (8,64,512)) or (a==BASE+0xc and x==(1 if mode==2 else 0) and mode in (2,5))
+            assert (a==BASE and x==0x80000000) or (a in (BASE+0x10,BASE+0x14) and x in (8,64,512)) or (a==BASE+0xc and x==1 and mode==2)
             mem[a]=x;return
         assert (0x2600<=a<0x2d00) or (0x5a00<=a<0x5b00),hex(a)
         mem[a]=x&MASK
@@ -45,7 +45,7 @@ def run(mode, length=0, fault=None, start=16):
         if pc==0xdeadbee0:break
         op=ins[pc]; cond=op>>28
         # The bounded decrement-only delay loop is safe to fast-forward.
-        if op==0xe2533001 and (fault=='fifo' and pc==0x23b0 or fault=='done' and pc==0x23dc or fault=='cmd' and last==13):
+        if op==0xe2533001 and (fault=='fifo' and pc==0x2340 or fault=='done' and pc==0x236c or fault=='cmd' and last==13):
             assert op==0xe2533001
             r[3]=1
         nxt=pc+4
@@ -108,11 +108,8 @@ def run(mode, length=0, fault=None, start=16):
         assert mem[0x2624]==7 and [a&63 for a,b in cmds]==[13,55,51,55,13]
         assert [mem[0x2700+i*4] for i in range(2)]==[0,1]
         assert [mem[0x2710+i*4] for i in range(16)]==list(range(16))
-    if status==0 and mode in (2,5):
-        assert mem[0x2624]==8 and mem[BASE+0xc]==(1 if mode==2 else 0) and [a&63 for a,b in cmds]==[55,6]
-    if status==0 and mode in (3,4):
-        assert mem[0x2624]==16 and mem[0x2618]==64 and cmds==[(0x80002346,0x00fffff1 if mode==3 else 0x80fffff1)]
-        assert [mem[0x2780+i*4] for i in range(16)]==[((cmds[0][1]*128+i)&MASK) for i in range(16)]
+    if status==0 and mode==2:
+        assert mem[0x2624]==8 and mem[BASE+0xc]==1 and [a&63 for a,b in cmds]==[55,6]
     if status==0 and mode==1:
         assert mem[0x260c]==(length+511)//512 and mem[0x261c]==sum(range(start*128,start*128+length//4))&MASK
         assert [b for a,b in cmds]==list(range(start,start+(length+511)//512))
@@ -122,10 +119,6 @@ def run(mode, length=0, fault=None, start=16):
     return status
 assert run(0)==0
 assert run(2)==0
-assert run(5)==0
-assert run(3)==0
-assert run(4)==0
-assert run(4,fault="r1")==10
 assert run(1,4)==0
 assert run(1,524)==0
 assert run(1,4096)==0

@@ -20,7 +20,7 @@ var appVersion=buildinfo.Version
 var windowTitle="Cinemood FEL Toolkit v"+appVersion
 const (
  wmDestroy=2;wmClose=0x10;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorEdit=0x133;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
- idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idMSC=115;idRunMSC=116;idReadOnly=117;idMSCProfile=118
+ idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117
 )
 var(
  user=syscall.NewLazyDLL("user32.dll")
@@ -106,7 +106,7 @@ type drawItem struct {
  ItemData uintptr
 }
 type adbTarget struct{ serial,key,description string }
-type result struct{ generation uint64; state,detail,driver,key string; ver fel.Version; problem uint32; targets []adbTarget; mscTrace string; traceAttempted bool }
+type result struct{ generation uint64; state,detail,driver,key string; ver fel.Version; problem uint32; targets []adbTarget }
 type rebootResult struct{ sent bool; err error }
 func w(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
 func tr(ru,en string)string{if english{return en};return ru}
@@ -149,18 +149,22 @@ func initUI(){
  button("restart",idRestart,0,0,1,1)
  button("sd",idSD,0,0,1,1)
  button("runsd",idRunSD,0,0,1,1)
- button("msc",idMSC,0,0,1,1)
- button("runmsc",idRunMSC,0,0,1,1)
- add("mscprofile","COMBOBOX",0x00210003,idMSCProfile,0,0,1,180,font)
- send.Call(controls["mscprofile"],0x1701,3,0) // CB_SETMINVISIBLE
- add("msclog","EDIT",0x00a10844,0,0,0,1,1,font)
- add("readonly","BUTTON",0x00000003,idReadOnly,0,0,1,1,font)
- send.Call(controls["readonly"],0x00f1,1,0) // BM_SETCHECK, checked forever
- enabled("readonly",false)
+ button("usbtest",idUSBTest,0,0,1,1)
+ button("runusbtest",idRunUSBTest,0,0,1,1)
+ add("ramradio","BUTTON",0x00000004,0,0,0,1,1,font)
+ add("sdradio","BUTTON",0x00000004,0,0,0,1,1,font)
+ add("ramro","BUTTON",0x00000002,0,0,0,1,1,font)
+ add("ramfill","BUTTON",0x00010003,idRAMFill,0,0,1,1,font)
+ label("ramlabel",0,0,1,1,font)
+ add("ramsize","COMBOBOX",0x00200003,0,0,0,1,1,font)
+ send.Call(controls["ramsize"],0x143,0,uintptr(unsafe.Pointer(w("128 MiB"))))
+ send.Call(controls["ramsize"],0x14e,0,0)
+ send.Call(controls["ramradio"],0xf1,1,0);send.Call(controls["ramro"],0xf1,1,0)
  label("body",0,0,1,1,font)
  add("bodyScroll","EDIT",0x00a10844,0,0,0,1,1,font)
  add("powerlog","EDIT",0x00a10844,0,0,0,1,1,font)
  add("sdlog","EDIT",0x00a10844,0,0,0,1,1,font)
+ add("usbtestlog","EDIT",0x00a10844,0,0,0,1,1,font)
  button("next",idNext,0,0,1,1)
  link("back",idBack,0,0,1,1)
  label("rule2",0,0,1,1,font)
@@ -177,6 +181,14 @@ type connectionView struct { status,detail,heading,body,linkText,linkURL string;
 func viewFor(r result) connectionView {
  var v connectionView
  switch r.state {
+ case "usbtest":
+  v.status=tr("●  USB Mass Storage","●  USB Mass Storage")
+  v.detail=r.detail;v.heading=tr("RAM-диск","RAM disk")
+  v.body=tr("Обнаружен USBSTOR. Проверьте диск 128 МиБ в «Управлении дисками».","USBSTOR detected. Check for a 128 MiB disk in Disk Management.")
+ case "usbtest_wait":
+  v.status=tr("○  Ожидаем USB","○  Waiting for USB")
+  v.heading=tr("Переключение интерфейса","Switching interface")
+  v.body=tr("Ожидаем обнаружения Windows.","Waiting for Windows detection.")
  case "ready":
   v.status=tr("●  FEL с драйвером · Allwinner A33","●  FEL with driver · Allwinner A33")
   v.detail=fmt.Sprintf("USB 1F3A:EFE8  |  WinUSB  |  SoC 0x%04X  |  FEL %d\r\nScratchpad: 0x%08X",r.ver.SoC,r.ver.Protocol,r.ver.Scratchpad)
@@ -248,16 +260,6 @@ func viewFor(r result) connectionView {
   v.linkText=tr("Открыть Диспетчер устройств  ↗","Open Device Manager  ↗")
   v.linkURL="device-manager"
   v.body=tr("Windows обнаружила USB-устройство с проблемой драйвера или связи.\r\nЭто может быть не кубик. Проверьте ИД оборудования.\r\nWinUSB для FEL устанавливайте ТОЛЬКО для 1F3A:EFE8.\r\nЕсли ИД отличается, проверьте кабель и войдите в FEL кнопками.","Windows detected a USB device with a driver or connection problem.\r\nIt may not be the projector. Check its hardware IDs.\r\nInstall FEL WinUSB ONLY for 1F3A:EFE8.\r\nIf the ID differs, check the cable and enter FEL with buttons.")
- case "msc","msc_driver","msc_multiple","msc_wait","msc_enum","msc_candidate":
-  v.status=tr("○  USB Mass Storage · ожидание","○  USB Mass Storage · waiting")
-  v.detail=r.detail
-  if r.state=="msc"{v.status=tr("○  USB Mass Storage · интерфейс диска","○  USB Mass Storage · disk interface")}
-  if r.state=="msc_enum"{v.status=tr("○  USBSTOR · ожидаем диск","○  USBSTOR · waiting for disk")}
-  if r.state=="msc_candidate"{v.status=tr("○  USB 1209:0001 · диск не подтверждён","○  USB 1209:0001 · disk not verified")}
-  if r.state=="msc_driver"{v.status=tr("○  USB Mass Storage · драйвер не готов","○  USB Mass Storage · driver not ready")}
-  if r.state=="msc_multiple"{v.status=tr("○  Несколько тестовых USB-накопителей","○  Multiple test USB storage devices")}
-  v.heading=tr("Тестовый USB-накопитель","Experimental USB disk")
-  v.body=tr("Для выхода безопасно извлеките накопитель в Windows, затем выключите кубик и снова войдите в FEL. Не форматируйте диск.","To exit, safely eject the disk in Windows, then power off and enter FEL again. Do not format the disk.")
  case "transition":
   v.status=tr("○  Перезагрузка · ожидаем FEL","○  Rebooting · waiting for FEL")
   v.heading=tr("Дождитесь переподключения USB","Wait for USB to reconnect")
@@ -294,18 +296,11 @@ func render(){
  ready:=r.state=="ready"&&!dirty
  if page>1&&page!=5&&!ready&&!operationActive()&&!(page==4&&sdLast!=nil&&last.state=="error"){page=1;clearPowerHistory()}
  visible("back",page>1);visible("next",page==1)
- enabled("back",!operationActive())
- for _,name:=range []string{"poweroff","restart","sd","msc"}{visible(name,page==2)}
+ enabled("back",!operationActive()&&(page!=5||!usbTestSession||ready))
+ for _,name:=range []string{"poweroff","restart","sd","usbtest"}{visible(name,page==2)}
  visible("monitor",page==2||page==3);visible("runsd",page==4)
- visible("runmsc",page==5);visible("readonly",page==5);visible("mscprofile",page==5)
- if page==5{renderMSCProfiles()}
- enabled("mscprofile",page==5&&ready&&!operationActive())
- text("msc",tr("USB Mass Storage","USB Mass Storage"))
- text("runmsc",tr("Подключить накопитель","Connect USB disk"))
- if mscActive{text("runmsc",tr("Подключаем…","Connecting…"))}
- text("readonly",tr("Только чтение","Read only"))
- enabled("readonly",false);send.Call(controls["readonly"],0x00f1,1,0)
- enabled("msc",ready&&!operationActive());enabled("runmsc",page==5&&ready&&!operationActive()&&(!mscSent||r.state=="ready"))
+ visible("runusbtest",page==5);text("usbtest","USB Mass Storage");text("runusbtest",tr("Подключить диск","Connect disk"))
+ enabled("usbtest",ready&&!operationActive());enabled("runusbtest",ready&&!operationActive())
  text("monitor",tr("Мониторинг питания","Power monitoring"))
  if page==3{text("monitor",tr("Начать мониторинг","Start monitoring"))};if powerKind=="monitor"{text("monitor",tr("Остановить мониторинг","Stop monitoring"))}
  text("sd",tr("Диагностика SD-карты","SD card diagnostics"))
@@ -334,16 +329,9 @@ func render(){
   case 4:
    v.heading=tr("Диагностика SD-карты","SD card diagnostics");v.body=sdBody()
   case 5:
-   v.heading=tr("USB Mass Storage (экспериментально)","USB Mass Storage (experimental)")
-   v.body=mscBody(r)
-   if mscSent&&!ready&&r.state!="msc"&&r.state!="msc_driver"&&r.state!="msc_multiple"&&r.state!="msc_enum"&&r.state!="msc_candidate"{
-    v.status=tr("○  USB Mass Storage · ожидание","○  USB Mass Storage · waiting")
-    if mscSeen{v.status=tr("○  Ожидаем возврат в FEL","○  Waiting for FEL")}else if !mscActive&&time.Since(mscWhen)>25*time.Second{v.status=tr("○  Накопитель не обнаружен","○  USB disk not detected")}
-    if r.state!="unknown"&&r.state!="scanerror"{v.detail=""}
-   }
+   v.heading="USB Mass Storage";v.body=usbTestBody()
   }
   v.linkText="";v.linkURL="";v.adbAction=false
-  if page==5&&r.state=="msc"&&mscMatches(r.key){v.linkText=tr("Открыть Управление дисками ↗","Open Disk Management ↗");v.linkURL="disk-management"}
  }
  if advancePending{
   v.heading=tr("Проверяем соединение перед переходом…","Verifying the connection before continuing…")
@@ -371,12 +359,8 @@ func render(){
   log:=formatSDLog()
   if log!=lastSDLog||sdLast==nil{text("sdlog",log);lastSDLog=log}
  }
- visible("msclog",page==5)
- if page==5{
-  log:=formatMSCLog()
-  if log!=lastMSCLog||mscLast.started.IsZero(){text("msclog",log);lastMSCLog=log}
- }
  renderedView=v
+ renderUSBTest()
  renderedLog=showLog||page==4||page==5
  layoutUI()
 }
@@ -423,7 +407,7 @@ func adbConnection(usb []winusb.Device,server []adbserver.Device)result{
  }
  return r
 }
-func scan(blocked,traceSerial,traceKey string)result{
+func scan(blocked,serial string)result{
  inv,e:=winusb.Scan()
  if e!=nil{
   server,_:=adbserver.List()
@@ -431,14 +415,13 @@ func scan(blocked,traceSerial,traceKey string)result{
   return result{state:"scanerror",detail:e.Error()}
  }
  if len(inv.FEL)>1{return result{state:"multiple"}}
- if len(inv.MSC)>1{return result{state:"msc_multiple"}}
- if len(inv.MSC)==1{
-  d:=inv.MSC[0];state:="msc_driver"
-  if d.MSCVerified{state="msc"}else if strings.EqualFold(d.Service,"USBSTOR")&&d.Problem==0{state="msc_enum"}
-  if len(inv.FEL)==0{return result{state:state,key:d.MSCKey,detail:deviceDetail(inv.MSC),driver:d.Service,problem:d.Problem}}
+ if serial!=""&&len(inv.FEL)==0{
+  for _,d:=range inv.USBTest{if winusb.USBTestSerial(d.Instance)==serial{
+   state:="usbtest";if d.Problem!=0||!d.Started||!strings.EqualFold(d.Service,"USBSTOR"){state="usbtest_wait"}
+   return result{state:state,detail:deviceDetail([]winusb.Device{d}),driver:d.Service,problem:d.Problem}
+  }}
  }
  if len(inv.FEL)==0{
-  if len(inv.MSCCandidates)>0{return result{state:"msc_candidate",detail:deviceDetail(inv.MSCCandidates),driver:inv.MSCCandidates[0].Service,problem:inv.MSCCandidates[0].Problem}}
   server,_:=adbserver.List()
   if r:=adbConnection(inv.ADB,server);r.state!=""{return r}
   if len(inv.Unknown)>0{return result{state:"unknown",detail:deviceDetail(inv.Unknown)}}
@@ -457,14 +440,7 @@ func scan(blocked,traceSerial,traceKey string)result{
  v,e:=fel.QueryVersion(t)
  if e!=nil{r.state="error";r.detail=e.Error();return r}
  r.ver=v
- if v.Supported(){
-  r.state="ready"
-  if traceSerial!=""&&traceKey==key{
-   r.traceAttempted=true
-   trace,e:=fel.ReadMSCTrace(t,v,traceSerial)
-   if e!=nil{r.mscTrace="SRAM MSC trace read failed: "+e.Error();r.state="error";r.detail=e.Error()}else{r.mscTrace=trace.String()}
-  }
- }else{r.state="unsupported"}
+ if v.Supported(){r.state="ready"}else{r.state="unsupported"}
  return r
 }
 func rebootTarget(target adbTarget)(bool,error){
@@ -498,23 +474,21 @@ func selectADBTarget(targets []adbTarget)(adbTarget,bool){
  return adbTarget{},false
 }
 func startScan(force bool){
- if operationActive()||time.Now().Before(mscWaitScanUntil){return}
+ if operationActive()||time.Now().Before(usbTestWait){return}
  if busy{if force{dirty=true};return}
  busy=true
  if force{lastError="";dirty=true}
  block:=lastError
- g:=generation
- traceSerial,traceKey:="",""
- if page==5&&mscSent&&!mscTraceFetched{traceSerial,traceKey=mscSerial,mscKey}
+ g:=generation;serial:=usbTestSerial
  go func(){
-  r:=scan(block,traceSerial,traceKey);r.generation=g;results<-r
+  r:=scan(block,serial);r.generation=g;results<-r
  }()
  render()
 }
 func tick(){
  handlePowerEvents()
  handleSDEvents()
- handleMSCEvents()
+ handleUSBTest()
  select{
  case r:=<-rebootResults:
   rebootPending=false
@@ -534,9 +508,8 @@ func tick(){
   if r.generation!=generation{if powerKind!=""&&!powerStarted{powerKind="";powerStopping=false};if sdActive&&!sdStarted{sdActive=false};startScan(true);return}
   if r.state=="blocked"&&r.key==last.key{r=last}
   if r.state=="error"{lastError=r.key}else if r.state!="blocked"&&r.key!=lastError{lastError=""}
-  if page==5{mscRecord(r);if r.traceAttempted{mscTraceFetched=true;mscTraceLog=r.mscTrace}}
-  if r.state=="msc"&&mscMatches(r.key){mscSeen=true}
   last=r
+  recordUSBTest(r)
   lastCompleted=time.Now()
   if dirty{dirty=false}
   if advancePending{advancePending=false;if r.state=="ready"{page=2;clearPowerHistory()}}
@@ -545,14 +518,10 @@ func tick(){
  }
  maybeStartPower()
  maybeStartSD()
- maybeStartMSC()
+ maybeStartUSBTest()
  if !operationActive()&&!busy&&time.Since(lastCompleted)>time.Second{startScan(false)}
 }
 func openURL(url string){
- if url=="disk-management"{
-  shellExec.Call(mainWindow,uintptr(unsafe.Pointer(w("open"))),uintptr(unsafe.Pointer(w("diskmgmt.msc"))),0,0,1)
-  return
- }
  if url=="device-manager"{
   shellExec.Call(mainWindow,uintptr(unsafe.Pointer(w("open"))),uintptr(unsafe.Pointer(w("devmgmt.msc"))),0,0,1)
   return
@@ -565,7 +534,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
  case 0x24: // WM_GETMINMAXINFO
   info:=(*minMaxInfo)(*(*unsafe.Pointer)(unsafe.Pointer(&lp)))
   if info!=nil{
-   minSize:=clientSize(650,470)
+   minSize:=clientSize(650,560)
    info.MinTrackSize=point{minSize.Right-minSize.Left,minSize.Bottom-minSize.Top}
   }
   return 0
@@ -573,7 +542,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   if wp!=1{layoutUI()}
   return 0
  case wmClose:
-  if mscActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь передачи управления USB-накопителю.","Wait for the USB storage handoff.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
+  if usbTestActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь отправки USB-теста.","Wait for the USB test dispatch.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
   if sdActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь окончания диагностики SD.","Wait for the SD diagnostic to finish.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
   if powerKind!=""{
    if powerKind=="monitor"{
@@ -589,11 +558,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
  case wmDeviceChange:
   // Invalidate immediately and let the next scan verify the current connection.
   generation++;lastError="";dirty=true;advancePending=false
-  if mscActive{
-   if mscStarted{render();return 0}
-   mscActive=false
-  }
-  if page==5{last=result{};render();if !busy{startScan(true)};return 0}
+  if page==5{if usbTestActive&&!usbTestStarted{usbTestActive=false;usbTestLine("Cancelled: USB connection changed")};if usbTestActive{render();return 0};last=result{state:"usbtest_wait"};render();if !busy{startScan(true)};return 0}
   if sdActive{if sdStarted{render();return 0};sdActive=false}
   if powerKind!=""{
    if !powerStarted{powerKind="";powerStopping=false}else{
@@ -631,9 +596,9 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
    if powerKind=="monitor"{stopMonitor()}else if !operationActive()&&!dirty&&last.state=="ready"&&(page==2||page==3){page=3;queuePower("monitor")}
   case idSD:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=4;sdLast=nil;lastSDLog="";render()}
   case idRunSD:queueSD()
-  case idMSC:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=5;resetMSCView();render()}
-  case idRunMSC:queueMSC()
-  case idMSCProfile:if (wp>>16)&0xffff==1{selectMSCProfile()}
+  case idUSBTest:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=5;resetUSBTest();render()}
+  case idRunUSBTest:queueUSBTest()
+  case idRAMFill:usbFill=sendCheck();render()
   case idPowerOff,idRestart:
    if page==2&&powerKind==""&&!dirty&&last.state=="ready"{
     g:=generation;key:=last.key;kind:="poweroff"
@@ -642,7 +607,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
     answer,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(prompt))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
     if answer==6&&g==generation&&key==last.key{queuePower(kind)}
    }
-  case idBack:if !operationActive(){if page>2&&last.state=="ready"&&!dirty{page=2}else{page=1};render()}
+  case idBack:if !operationActive()&&(page!=5||!usbTestSession||last.state=="ready"&&!dirty){if page==5{resetUSBTest()};if page>2&&last.state=="ready"&&!dirty{page=2}else{page=1};render()}
   }
   return 0
  case wmDrawItem:
@@ -676,7 +641,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   // labels. Transparent text is fine for labels but leaves old glyphs
   // behind in an EDIT when Windows scrolls/redraws only part of its client.
   // Keep the white background opaque for every scrollable text field.
-  if lp!=0&&(lp==controls["powerlog"]||lp==controls["sdlog"]||lp==controls["detailScroll"]||lp==controls["bodyScroll"]){
+  if lp!=0&&(lp==controls["powerlog"]||lp==controls["sdlog"]||lp==controls["usbtestlog"]||lp==controls["detailScroll"]||lp==controls["bodyScroll"]){
    setBkColor.Call(wp,rgb(255,255,255))
    setBkMode.Call(wp,2) // OPAQUE
   }else{
@@ -684,7 +649,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   }
   color:=rgb(30,46,61)
   if lp==controls["status"]{
-   if (last.state=="ready")&&!dirty{color=rgb(0,119,89)}else if last.state=="error"||last.state=="openerror"||last.state=="driver"||last.state=="unsupported"||last.state=="unknown"||last.state=="adb_driver"||last.state=="adb_auth"||last.state=="adb_offline"||last.state=="adb_multiple"{color=rgb(161,82,0)}else{color=rgb(37,95,148)}
+   if last.state=="ready"&&!dirty{color=rgb(0,119,89)}else if last.state=="error"||last.state=="openerror"||last.state=="driver"||last.state=="unsupported"||last.state=="unknown"||last.state=="adb_driver"||last.state=="adb_auth"||last.state=="adb_offline"||last.state=="adb_multiple"{color=rgb(161,82,0)}else{color=rgb(37,95,148)}
   }
   if lp==controls["version"]{color=rgb(88,105,120)}
   setTextColor.Call(wp,color)
@@ -711,7 +676,7 @@ func main(){
  r,_,_:=reg.Call(uintptr(unsafe.Pointer(&wc)))
  if r==0{msgBox.Call(0,uintptr(unsafe.Pointer(w("Cannot register window"))),uintptr(unsafe.Pointer(w(windowTitle))),16);return}
  const style=windowStyle
- bounds:=clientSize(740,555)
+ bounds:=clientSize(740,590)
  mainWindow,_,_=create.Call(0,uintptr(unsafe.Pointer(name)),uintptr(unsafe.Pointer(w(windowTitle))),style,0x80000000,0x80000000,uintptr(bounds.Right-bounds.Left),uintptr(bounds.Bottom-bounds.Top),0,0,instance,0)
  if mainWindow==0{msgBox.Call(0,uintptr(unsafe.Pointer(w("Cannot create window"))),uintptr(unsafe.Pointer(w(windowTitle))),16);return}
  initUI()
@@ -720,3 +685,5 @@ func main(){
  for{r,_,_:=getMessage.Call(uintptr(unsafe.Pointer(&msg)),0,0,0);if int32(r)<=0{break};translate.Call(uintptr(unsafe.Pointer(&msg)));dispatch.Call(uintptr(unsafe.Pointer(&msg)))}
  for _,f:=range []uintptr{font,smallFont,titleFont,statusFont,brandFont,linkFont,whiteBrush,ruleBrush}{if f!=0{deleteObject.Call(f)}}
 }
+
+func sendCheck()bool{v,_,_:=send.Call(controls["ramfill"],0xf0,0,0);return v==1}

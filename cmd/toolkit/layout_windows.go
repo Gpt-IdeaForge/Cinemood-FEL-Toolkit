@@ -134,14 +134,16 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   y+=u(32)+gap
   put("poweroff",m,y,bw,u(32));put("restart",m+bw+gap,y,content-bw-gap,u(32))
   y+=u(32)+gap
-  put("msc",m,y,content,u(32))
-  y+=u(32)+u(12)
+  put("usbtest",m,y,bw,u(32));y+=u(32)+u(12)
  }else if s.tool==5{
-  put("mscprofile",m,y,content,u(30));y+=u(30)+u(8)
-  bw:=min(content/2,u(218));put("runmsc",m,y,bw,u(32));put("readonly",m+bw+gap,y,content-bw-gap,u(32))
-  y+=u(32)+u(12)
+  put("ramradio",m,y,u(140),u(24));put("sdradio",m+u(150),y,u(190),u(24))
+  put("ramlabel",m+u(350),y+u(3),u(58),u(20));put("ramsize",m+u(410),y,u(105),u(24))
+  y+=u(28)
+  put("ramro",m,y,u(140),u(24));put("ramfill",m+u(150),y,content-u(150),u(24))
+  y+=u(28)+u(5)
+  put("runusbtest",m,y,min(content,u(218)),u(32));y+=u(32)+u(12)
  }else if s.tool==3||s.tool==4{
-  name:="monitor";if s.tool==4{name="runsd"}
+  name:="monitor";if s.tool==4{name="runsd"};if s.tool==5{name="runusbtest"}
   put(name,m,y,min(content,u(218)),u(32))
   y+=u(32)+u(12)
  }else if s.operations{
@@ -162,11 +164,10 @@ func makeLayout(s layoutSpec)map[string]uiRect{
  if s.log{
   // Preserve a readable summary and separate the journal with a real gap.
   // Very long error messages can scroll independently of the journal.
-  body:=bounded(s.bodyHeight+u(6),min(u(65),max(1,free/2)),max(1,free-u(64)-gap))
-  if s.tool==5{body=bounded(s.bodyHeight+u(6),min(u(25),max(1,free/3)),max(1,free-u(48)-gap))}
+  body:=bounded(s.bodyHeight+u(6),min(u(65),free/2),max(1,free-u(64)-gap))
   put("body",m,y,content,body)
   y+=body+gap
-  name:="powerlog";if s.tool==4{name="sdlog"};if s.tool==5{name="msclog"}
+  name:="powerlog";if s.tool==4{name="sdlog"};if s.tool==5{name="usbtestlog"}
   put(name,m,y,content,max(1,nav-u(12)-y))
  }else{
   put("body",m,y,content,free)
@@ -176,7 +177,6 @@ func makeLayout(s layoutSpec)map[string]uiRect{
 func placeRect(name string,r uiRect){
  if old,ok:=placed[name];ok&&old==r{return}
  placed[name]=r
- if name=="mscprofile"{r.h+=units(144,layoutDPI)} // height includes the dropdown list
  move.Call(controls[name],uintptr(r.x),uintptr(r.y),uintptr(r.w),uintptr(r.h),1)
 }
 func placeText(name,scroll,value string,r uiRect,needed int){
