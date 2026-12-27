@@ -193,7 +193,7 @@ func probeCard(b Bus,fast bool,launch func(Result)(bool,error))(r Result,err err
    r.HandoffStage="CMD17 CRC readback"
    // Verify the exact clock/bus mode the USB gadget will inherit.
    check,_,e:=extra.RunSDExtra(detail,1,rca,0,512);if e!=nil{return r,e}
-   x,e=parseExtra(check);if e!=nil{return r,e}
+   x,e:=parseExtra(check);if e!=nil{return r,e}
    if x.status!=0||x.blocks!=1||x.lastBytes!=512{return r,fmt.Errorf("%d Hz SD readback failed (CMD%d status %d)",hz,x.command,x.status)}
    if _,e=firstSectorCRC(&r,0,x.first[:]);e!=nil{return r,e}
    r.HandoffClock=hz
