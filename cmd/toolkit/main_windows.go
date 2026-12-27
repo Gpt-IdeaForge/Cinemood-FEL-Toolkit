@@ -106,7 +106,7 @@ type drawItem struct {
  ItemData uintptr
 }
 type adbTarget struct{ serial,key,description string }
-type result struct{ generation uint64; state,detail,driver,key string; ver fel.Version; problem uint32; targets []adbTarget }
+type result struct{ generation uint64; state,detail,driver,key string; ver fel.Version; problem uint32; targets []adbTarget; mscTrace string; traceAttempted bool }
 type rebootResult struct{ sent bool; err error }
 func w(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
 func tr(ru,en string)string{if english{return en};return ru}
@@ -152,7 +152,7 @@ func initUI(){
  button("msc",idMSC,0,0,1,1)
  button("runmsc",idRunMSC,0,0,1,1)
  add("mscprofile","COMBOBOX",0x00210003,idMSCProfile,0,0,1,180,font)
- send.Call(controls["mscprofile"],0x1701,5,0) // CB_SETMINVISIBLE
+ send.Call(controls["mscprofile"],0x1701,3,0) // CB_SETMINVISIBLE
  add("msclog","EDIT",0x00a10844,0,0,0,1,1,font)
  add("readonly","BUTTON",0x00000003,idReadOnly,0,0,1,1,font)
  send.Call(controls["readonly"],0x00f1,1,0) // BM_SETCHECK, checked forever
@@ -251,7 +251,7 @@ func viewFor(r result) connectionView {
  case "msc","msc_driver","msc_multiple","msc_wait","msc_enum","msc_candidate":
   v.status=tr("○  USB Mass Storage · ожидание","○  USB Mass Storage · waiting")
   v.detail=r.detail
-  if r.state=="msc"{v.status=tr("●  USB Mass Storage · только чтение","●  USB Mass Storage · read only")}
+  if r.state=="msc"{v.status=tr("○  USB Mass Storage · интерфейс диска","○  USB Mass Storage · disk interface")}
   if r.state=="msc_enum"{v.status=tr("○  USBSTOR · ожидаем диск","○  USBSTOR · waiting for disk")}
   if r.state=="msc_candidate"{v.status=tr("○  USB 1209:0001 · диск не подтверждён","○  USB 1209:0001 · disk not verified")}
   if r.state=="msc_driver"{v.status=tr("○  USB Mass Storage · драйвер не готов","○  USB Mass Storage · driver not ready")}
@@ -423,7 +423,7 @@ func adbConnection(usb []winusb.Device,server []adbserver.Device)result{
  }
  return r
 }
-func scan(blocked string)result{
+func scan(blocked,traceSerial,traceKey string)result{
  inv,e:=winusb.Scan()
  if e!=nil{
   server,_:=adbserver.List()
@@ -457,7 +457,14 @@ func scan(blocked string)result{
  v,e:=fel.QueryVersion(t)
  if e!=nil{r.state="error";r.detail=e.Error();return r}
  r.ver=v
- if v.Supported(){r.state="ready"}else{r.state="unsupported"}
+ if v.Supported(){
+  r.state="ready"
+  if traceSerial!=""&&traceKey==key{
+   r.traceAttempted=true
+   trace,e:=fel.ReadMSCTrace(t,v,traceSerial)
+   if e!=nil{r.mscTrace="SRAM MSC trace read failed: "+e.Error();r.state="error";r.detail=e.Error()}else{r.mscTrace=trace.String()}
+  }
+ }else{r.state="unsupported"}
  return r
 }
 func rebootTarget(target adbTarget)(bool,error){
@@ -497,8 +504,10 @@ func startScan(force bool){
  if force{lastError="";dirty=true}
  block:=lastError
  g:=generation
+ traceSerial,traceKey:="",""
+ if page==5&&mscSent&&!mscTraceFetched{traceSerial,traceKey=mscSerial,mscKey}
  go func(){
-  r:=scan(block);r.generation=g;results<-r
+  r:=scan(block,traceSerial,traceKey);r.generation=g;results<-r
  }()
  render()
 }
@@ -525,7 +534,7 @@ func tick(){
   if r.generation!=generation{if powerKind!=""&&!powerStarted{powerKind="";powerStopping=false};if sdActive&&!sdStarted{sdActive=false};startScan(true);return}
   if r.state=="blocked"&&r.key==last.key{r=last}
   if r.state=="error"{lastError=r.key}else if r.state!="blocked"&&r.key!=lastError{lastError=""}
-  if page==5{mscRecord(r)}
+  if page==5{mscRecord(r);if r.traceAttempted{mscTraceFetched=true;mscTraceLog=r.mscTrace}}
   if r.state=="msc"&&mscMatches(r.key){mscSeen=true}
   last=r
   lastCompleted=time.Now()
@@ -675,7 +684,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   }
   color:=rgb(30,46,61)
   if lp==controls["status"]{
-   if (last.state=="ready"||last.state=="msc"&&mscMatches(last.key))&&!dirty{color=rgb(0,119,89)}else if last.state=="error"||last.state=="openerror"||last.state=="driver"||last.state=="unsupported"||last.state=="unknown"||last.state=="adb_driver"||last.state=="adb_auth"||last.state=="adb_offline"||last.state=="adb_multiple"{color=rgb(161,82,0)}else{color=rgb(37,95,148)}
+   if (last.state=="ready")&&!dirty{color=rgb(0,119,89)}else if last.state=="error"||last.state=="openerror"||last.state=="driver"||last.state=="unsupported"||last.state=="unknown"||last.state=="adb_driver"||last.state=="adb_auth"||last.state=="adb_offline"||last.state=="adb_multiple"{color=rgb(161,82,0)}else{color=rgb(37,95,148)}
   }
   if lp==controls["version"]{color=rgb(88,105,120)}
   setTextColor.Call(wp,color)

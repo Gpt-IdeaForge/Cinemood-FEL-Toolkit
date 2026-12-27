@@ -122,13 +122,13 @@ func TestSDTimingIncludesResultRead(t *testing.T){
 func TestLaunchMassStorageTerminal(t *testing.T){
  code:=bytes.Repeat([]byte{0x42},64)
  old:=make([]byte,0x3060);image:=make([]byte,0x3060);copy(image,code)
- binary.LittleEndian.PutUint32(image[0x3000:],0x4d534333);binary.LittleEndian.PutUint32(image[0x3004:],123)
+ binary.LittleEndian.PutUint32(image[0x3000:],0x4d534333);binary.LittleEndian.PutUint32(image[0x3004:],4096)
  serial:="CFT0123456789ABCDEF";copy(image[0x3008:],serial)
  restore:=[7]uint32{1,2,3,4,5,6,7};for i,v:=range restore{binary.LittleEndian.PutUint32(image[0x3020+4*i:],v)}
- binary.LittleEndian.PutUint32(image[0x303c:],3)
+ binary.LittleEndian.PutUint32(image[0x303c:],1)
  input:=bytes.Join([][]byte{readReply(old),writeReply(),readReply(image),exeReply()},nil)
  m:=&mock{input:bytes.NewReader(input)};s:=&MMIO{rw:m}
- sent,e:=s.LaunchMassStorage(code,123,serial,restore,3)
+ sent,e:=s.LaunchMassStorage(code,4096,serial,restore,1)
  if !sent||e!=nil||!s.terminal||m.input.Len()!=0{t.Fatalf("terminal launch: %v %v",sent,e)}
  n:=m.output.Len()
  if e=s.Close();e!=nil||m.output.Len()!=n{t.Fatal("wrote SRAM after handoff")}
@@ -137,13 +137,13 @@ func TestLaunchMassStorageTerminal(t *testing.T){
 func TestMassStoragePreflightRestores(t *testing.T){
  code:=bytes.Repeat([]byte{0x42},64)
  old:=make([]byte,mscSize);image:=make([]byte,mscSize);copy(image,code)
- binary.LittleEndian.PutUint32(image[mscConfig:],mscMagic);binary.LittleEndian.PutUint32(image[mscConfig+4:],123)
+ binary.LittleEndian.PutUint32(image[mscConfig:],mscMagic);binary.LittleEndian.PutUint32(image[mscConfig+4:],4096)
  serial:="CFT0123456789ABCDEF";copy(image[mscConfig+8:],serial)
- binary.LittleEndian.PutUint32(image[mscConfig+60:],7)
+ binary.LittleEndian.PutUint32(image[mscConfig+60:],5)
  result:=make([]byte,32)
- for i,v:=range []uint32{0x4d535450,0,0x1234,0x9876,0x9876,0x400c,0x900,8}{binary.LittleEndian.PutUint32(result[i*4:],v)}
+ for i,v:=range []uint32{0x4d535450,0,0x1234,0x9876,0x5678,0xc,0x900,3}{binary.LittleEndian.PutUint32(result[i*4:],v)}
  input:=bytes.Join([][]byte{readReply(old),writeReply(),readReply(image),exeReply(),readReply(result),writeReply(),readReply(old)},nil)
  m:=&mock{input:bytes.NewReader(input)};s:=&MMIO{rw:m}
- r,e:=s.TestMassStorageRead(code,123,serial,[7]uint32{},3)
- if e!=nil||s.terminal||s.failed||r.Blocks!=8||r.FirstCRC!=0x1234||r.SingleCRC!=r.MultiCRC||m.input.Len()!=0{t.Fatalf("preflight: %+v %v",r,e)}
+ r,e:=s.TestMassStorageRead(code,4096,serial,[7]uint32{},1)
+ if e!=nil||s.terminal||s.failed||r.Blocks!=3||r.FirstCRC!=0x1234||r.SecondCRC!=0x9876||r.ThirdCRC!=0x5678||m.input.Len()!=0{t.Fatalf("preflight: %+v %v",r,e)}
 }

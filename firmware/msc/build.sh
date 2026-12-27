@@ -15,7 +15,7 @@ test -z "$("$NM_ARM" -u "$out/msc.elf")"
 python3 - "$out/msc.bin" <<'PY'
 import base64, pathlib, sys
 data=pathlib.Path(sys.argv[1]).read_bytes()
-assert 0<len(data)<=0x3000
+assert 0<len(data)<=0x2c00
 pathlib.Path('../../internal/msc/payload.b64').write_text(base64.b64encode(data).decode()+'\n')
 print(f'USB gadget firmware: {len(data)} bytes')
 PY

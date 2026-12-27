@@ -184,10 +184,10 @@ func collectMSCDisks(inv *Inventory,interfaces bool){
    if serial==""{serial=childSerial};if serial==""{serial=MSCVerifiedKey}
    var flags,problem uint32
    status,_,_:=nodeStatus.Call(uintptr(unsafe.Pointer(&flags)),uintptr(unsafe.Pointer(&problem)),uintptr(d.Inst),0)
-   if status==0&&flags&0x400!=0{break}
+   if status!=0||flags&0x400!=0||flags&8==0{break}
    index:=-1
    for j,v:=range inv.MSC{if strings.EqualFold(v.Instance,id){index=j;break}}
-   dev:=Device{Instance:id,Service:"USBSTOR",Name:"Cinemood SD RO",HardwareID:MSCID,StatusKnown:status==0,Started:true,MSCVerified:true,MSCKey:serial}
+   dev:=Device{Instance:id,Service:"USBSTOR",Name:"Cinemood SD RO",HardwareID:MSCID,StatusKnown:status==0,Started:true,MSCVerified:interfaces,MSCKey:serial}
    if index<0{inv.MSC=append(inv.MSC,dev)}else{inv.MSC[index]=dev}
    break
   }

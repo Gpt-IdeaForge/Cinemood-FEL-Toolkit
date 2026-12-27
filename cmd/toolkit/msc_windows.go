@@ -35,14 +35,14 @@ var(
  mscHistory []string
  mscLastState,lastMSCLog string
  mscProfileLanguage=-1
+ mscTraceFetched bool
+ mscTraceLog string
 )
 type mscMode struct{fast bool;flags uint32;ru,en string}
 var mscModes=[]mscMode{
- {false,0,"0 · Совместимость (USB FS / SD 12 МГц, 1 бит)","0 · Compatibility (USB FS / SD 12 MHz, 1 bit)"},
- {true,0,"1 · SD 24 МГц, 4 бита / USB FS","1 · SD 24 MHz, 4 bit / USB FS"},
- {false,1,"2 · USB HS / SD 12 МГц, 1 бит","2 · USB HS / SD 12 MHz, 1 bit"},
- {true,1,"3 · USB HS / SD 24 МГц, 4 бита","3 · USB HS / SD 24 MHz, 4 bit"},
- {true,3,"4 · USB HS / SD 24 МГц, CMD18","4 · USB HS / SD 24 MHz, CMD18"},
+ {true,0,"0 · SD 24 МГц, 4 бита, CMD17 / USB FS (рекомендуемый)","0 · SD 24 MHz, 4 bit, CMD17 / USB FS (recommended)"},
+ {true,1,"1 · SD 24 МГц, 4 бита, CMD17 / USB HS","1 · SD 24 MHz, 4 bit, CMD17 / USB HS"},
+ {false,0,"2 · Совместимость (USB FS / SD 12 МГц, 1 бит)","2 · Compatibility (USB FS / SD 12 MHz, 1 bit)"},
 }
 func renderMSCProfiles(){
  lang:=0;if english{lang=1}
@@ -78,17 +78,18 @@ func formatMSCLog()string{
  if e.report.Capacity>0{fmt.Fprintf(&b,"CID %X | %.2f GB\r\n",e.report.CID,float64(e.report.Capacity)/1e9)}
  if e.report.EndMode.Hz!=0{fmt.Fprintf(&b,"%s\r\n",formatBusMode(e.report.EndMode))}
  if e.checked{
-  c:=e.check;fmt.Fprintf(&b,"MSC reader: status %d | blocks %d | CRC32 LBA0 %08X | single %08X | multi %08X | IRQ %08X | R1 %08X\r\n",c.Status,c.Blocks,c.FirstCRC,c.SingleCRC,c.MultiCRC,c.IRQ,c.R1)
+  c:=e.check;fmt.Fprintf(&b,"MSC reader: status %d | blocks %d | CRC32 LBA0 %08X | LBA16 %08X | LBA2048 %08X | IRQ %08X | R1 %08X\r\n",c.Status,c.Blocks,c.FirstCRC,c.SecondCRC,c.ThirdCRC,c.IRQ,c.R1)
  }
  if e.sent{b.WriteString(tr("EXECUTE отправлен. Подтверждение диска только по данным Windows.\r\n","EXECUTE sent. Disk confirmation requires Windows evidence.\r\n"))}
  if e.err!=nil{fmt.Fprintf(&b,"%s: %v\r\n",tr("Ошибка","Error"),e.err)}
  for _,line:=range mscHistory{b.WriteString(line+"\r\n")}
+ if mscTraceLog!=""{b.WriteString("\r\n"+mscTraceLog+"\r\n")}
  return strings.TrimSpace(b.String())
 }
 func resetMSCView(){
  mscActive=false;mscStarted=false;mscSent=false;mscSeen=false
  mscKey="";mscSerial="";mscLast=mscEvent{};mscWhen=time.Time{}
- mscWaitScanUntil=time.Time{};mscProfile=0;mscProfileLanguage=-1;mscHistory=nil;mscLastState="";lastMSCLog=""
+ mscWaitScanUntil=time.Time{};mscProfile=0;mscProfileLanguage=-1;mscTraceFetched=false;mscTraceLog="";mscHistory=nil;mscLastState="";lastMSCLog=""
 }
 func queueMSC(){
  if page!=5||operationActive()||dirty||last.state!="ready"{return}
@@ -98,7 +99,7 @@ func queueMSC(){
  if ans!=6||generation!=g||dirty||last.state!="ready"||last.key!=key||operationActive(){return}
  serial,e:=msc.Serial();if e!=nil{mscLast.err=e;render();return}
  selectMSCProfile()
- mscSerial=serial;mscKey=key;mscGeneration=g;mscLast=mscEvent{};mscHistory=nil;mscLastState="";lastMSCLog=""
+ mscSerial=serial;mscKey=key;mscGeneration=g;mscLast=mscEvent{};mscTraceFetched=false;mscTraceLog="";mscHistory=nil;mscLastState="";lastMSCLog=""
  mscActive=true;mscStarted=false;mscSent=false;mscSeen=false;mscWhen=time.Now()
  render();maybeStartMSC()
 }
@@ -132,14 +133,14 @@ func runMSC(key,serial string,profile int)(out mscEvent){
  if e=t.SetTimeout(30000);e!=nil{out.err=e;return}
  out.stage="SD preflight"
  r,e:=sd.Handoff(m,mode.fast,func(r sd.Result)(bool,error){
-  if r.Capacity%512!=0||r.Capacity/512==0||r.Capacity/512>0xffffffff{return false,fmt.Errorf("unsupported SD capacity")}
+  if r.Capacity%512!=0||r.Capacity/512<=2048||r.Capacity/512>0xffffffff{return false,fmt.Errorf("unsupported SD capacity")}
   // Test exact native MSC read routine before changing USB mode.
   out.stage="Native MSC SD reader"
   check,e:=m.TestMassStorageRead(code,uint32(r.Capacity/512),serial,r.HandoffRestore,mode.flags)
   if e!=nil{return false,e}
   out.check=check;out.checked=true
   if check.Status!=0{return false,fmt.Errorf("native MSC reader: status %d (IRQ %08X, R1 %08X)",check.Status,check.IRQ,check.R1)}
-  if len(r.Sectors)==0||check.FirstCRC!=r.Sectors[0].CRC32||check.Blocks>1&&check.SingleCRC!=check.MultiCRC{return false,fmt.Errorf("native MSC read CRC32 mismatch; USB not started")}
+  if len(r.Sectors)!=3||check.FirstCRC!=r.Sectors[0].CRC32||check.SecondCRC!=r.Sectors[1].CRC32||check.ThirdCRC!=r.Sectors[2].CRC32{return false,fmt.Errorf("native MSC read CRC32 mismatch; USB not started")}
   out.stage="USB handoff"
   // Allow the BootROM status a short time to complete before the deliberate
   // USB disconnect; the terminal dispatch is never repeated.
@@ -177,7 +178,7 @@ func mscBody(r result)string{
  if mscActive{return tr("Проверяем SD и нативное чтение. Не отключайте кабель.","Checking SD and native reads. Do not disconnect the cable.")}
  if mscSent{
   if r.state=="msc"&&mscMatches(r.key){
-   return fmt.Sprintf(tr("USBSTOR обнаружен. Ёмкость SD: %.2f ГБ. SD: %.1f МГц / %d бит.\r\nТолько чтение. Для возврата в FEL безопасно извлеките диск.","USBSTOR detected. SD capacity: %.2f GB. SD: %.1f MHz / %d-bit.\r\nRead only. Safely eject the disk to return to FEL."),float64(mscLast.capacity)/1e9,float64(mscLast.clock)/1e6,mscLast.width)
+   return fmt.Sprintf(tr("Windows создала интерфейс диска. Ёмкость по CSD: %.2f ГБ. SD: %.1f МГц / %d бит.\r\nФактическую доступность проверьте в «Управлении дисками». Только чтение.","Windows created a disk interface. CSD capacity: %.2f GB. SD: %.1f MHz / %d-bit.\r\nCheck actual availability in Disk Management. Read only."),float64(mscLast.capacity)/1e9,float64(mscLast.clock)/1e6,mscLast.width)
   }
   if r.state=="msc"&&!mscMatches(r.key){return tr("Обнаружен другой тестовый накопитель. Не используйте его как текущий кубик.","A different test USB disk was detected. Do not treat it as the current projector.")}
   if r.state=="msc_enum"||r.state=="msc_candidate"{return tr("USB обнаружен, диск ещё не подтверждён. См. журнал.","USB detected; disk not yet confirmed. See log.")}
@@ -191,5 +192,5 @@ func mscBody(r result)string{
   return tr("Ожидаем появления нового USB-устройства 1209:0001. WinUSB для него не нужен.","Waiting for the new USB device 1209:0001. It does not need WinUSB.")
  }
  if mscLast.err!=nil{return tr("Запуск не завершён. См. журнал.","Launch did not complete. See log.")}
- return tr("Начните с режима 0. Остальные профили проверяют ускорения отдельно.","Start with mode 0. The other profiles test speed optimizations separately.")
+ return tr("Начните с режима 0: проверенный SD 24 МГц / 4 бита, CMD17.","Start with mode 0: verified SD 24 MHz / 4 bit, CMD17.")
 }

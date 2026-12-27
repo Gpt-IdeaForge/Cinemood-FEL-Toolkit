@@ -23,7 +23,7 @@ uint8_t cft_batch[CFT_BATCH*512u] __attribute__((aligned(4)));
 int bot_command(disk_t *d,const io_t *io,const uint8_t *cbw,unsigned cbw_len){
  if(cbw_len!=31||le32(cbw)!=0x43425355||cbw[12]&0x7f||cbw[13]!=0||
     cbw[14]<1||cbw[14]>16||le32(cbw+8)>CFT_MAX_TRANSFER)return -2;
- uint32_t host=le32(cbw+8),sent=0,consumed=0;
+ uint32_t host=le32(cbw+8),sent=0,wire=0,consumed=0;
  uint8_t in=cbw[12]&0x80,status=0;
  const uint8_t *c=cbw+15;
  uint8_t op=c[0],buf[512],csw[13];
@@ -46,12 +46,16 @@ int bot_command(disk_t *d,const io_t *io,const uint8_t *cbw,unsigned cbw_len){
   n=min(18,c[4]);sense(d,0,0);break;
  case 0x12: /* INQUIRY, removable direct-access */
   if(c[1]&1){
-   if(c[2]==0){buf[1]=0;buf[3]=2;buf[4]=0;buf[5]=0x80;n=6;}
+   if(c[2]==0){buf[1]=0;buf[3]=3;buf[4]=0;buf[5]=0x80;buf[6]=0x83;n=7;}
    else if(c[2]==0x80){buf[1]=0x80;buf[3]=19;copy(buf+4,d->serial,19);n=23;}
+   else if(c[2]==0x83){ /* ASCII T10 vendor ID, logical unit association */
+    buf[1]=0x83;buf[3]=31;buf[4]=2;buf[5]=1;buf[7]=27;
+    copy(buf+8,"IdeaForg",8);copy(buf+16,d->serial,19);n=35;
+   }
    else{status=1;sense(d,5,0x24);break;}
   }else if(c[2]!=0){status=1;sense(d,5,0x24);break;}
   else{buf[1]=0x80;buf[2]=5;buf[3]=2;buf[4]=31;copy(buf+8,"IdeaForg",8);copy(buf+16,"Cinemood SD RO  ",16);copy(buf+32,"0001",4);n=36;}
-  n=min(n,c[4]);break;
+  n=min(n,be16(c+3));break;
  case 0x1a: /* MODE SENSE(6), WP=1 */
  case 0x5a: /* MODE SENSE(10), WP=1 */
   /* Only the standard caching page (WCE=0), and no block descriptors. */
@@ -83,17 +87,22 @@ int bot_command(disk_t *d,const io_t *io,const uint8_t *cbw,unsigned cbw_len){
   if(count&&(lba>=d->blocks||count>d->blocks-lba)){status=1;sense(d,5,0x21);}
   else if(count>CFT_MAX_TRANSFER/512u||host!=count*512u||(host&&!in)){status=2;sense(d,5,0x24);}
   else for(uint32_t i=0;i<count;){
-   uint32_t k=min(io->batch==CFT_BATCH?CFT_BATCH:1u,count-i);
+   uint32_t k=1;
    if(io->read(lba+i,k,cft_batch)){status=1;sense(d,3,0x11);break;}
    if(io->send(cft_batch,k*512u))return -1;
-   sent+=k*512u;i+=k;
+   sent+=k*512u;wire=sent;i+=k;
   }
  }else if(!status&&n){
-  if(!in&&host){status=2;sense(d,5,0x24);}
+  if(!host||!in){status=2;sense(d,5,0x24);}
   else{
+   if(host<n){status=2;sense(d,5,0x24);}
    n=min(n,host);
-   if(n&&io->send(buf,n))return -1;
-   sent=n;
+   sent=n;wire=n;
+   /* BOT permits padding Hi > Di up to the host length, with residue
+    * describing relevant bytes. Combine it in one transfer (no early short
+    * packet). Limit padding to small successful metadata responses. */
+   if(!status&&host<=sizeof(buf)&&n<host){zero(buf+n,host-n);wire=host;}
+   if(wire&&io->send(buf,wire))return -1;
   }
  }
  if(!in&&host){
@@ -101,11 +110,13 @@ int bot_command(disk_t *d,const io_t *io,const uint8_t *cbw,unsigned cbw_len){
   while(consumed<host){unsigned k=min(sizeof(buf),host-consumed);if(io->recv(buf,k))return -1;consumed+=k;}
   if(!status){status=2;sense(d,5,0x24);}
  }
- /* Terminate a short IN phase before CSW, including exactly packet-aligned short data. */
- if(in&&sent<host&&io->packet&&sent%io->packet==0&&io->send(buf,0))return -1;
+ /* BOT cases 4/5/7/8: if fewer wire bytes than the host requested,
+  * terminate with an IN halt; wait for CLEAR_FEATURE before sending CSW.
+  * A zero-length packet alone is not the specified recovery. */
+ if(in&&wire<host&&io->end_in())return -1;
  putle(csw,0x53425355);copy(csw+4,cbw+4,4);
  putle(csw+8,host-sent);csw[12]=status;
  if(io->send(csw,13))return -1;
  if(eject&&!status)d->eject=1;
- return 0;
+ return status==2?1:0;
 }

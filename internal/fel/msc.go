@@ -12,16 +12,16 @@ const mscSize=0x3060
 const mscResult=0x3040
 const mscMagic=0x4d534333
 
-// MSCReadCheck reports the native CMD17/CMD18 preflight, before switching USB.
+// MSCReadCheck reports the native CMD17 preflight, before switching USB.
 type MSCReadCheck struct{
- Status,FirstCRC,SingleCRC,MultiCRC,IRQ,R1,Blocks uint32
+ Status,FirstCRC,SecondCRC,ThirdCRC,IRQ,R1,Blocks uint32
 }
 
 // Stage an identical verified image for either a bounded SRAM read test or
 // the terminal USB gadget. No subsequent SRAM writes follow terminal dispatch.
 func(m *MMIO) withMSCImage(code []byte,blocks uint32,serial string,restore [7]uint32,flags uint32,body func()error)(err error){
  if e:=m.usable(mscAddress);e!=nil{return e}
- if len(code)<32||len(code)>mscConfig||blocks==0||len(serial)!=19||serial[:3]!="CFT"||flags>7{return fmt.Errorf("invalid mass-storage payload/config")}
+ if len(code)<32||len(code)>0x2c00||blocks<=2048||len(serial)!=19||serial[:3]!="CFT"||flags&^uint32(5)!=0{return fmt.Errorf("invalid mass-storage payload/config")}
  for _,c:=range serial[3:]{if !(c>='0'&&c<='9'||c>='A'&&c<='F'){return fmt.Errorf("invalid test serial")}}
  original,e:=readMemory(m.rw,mscAddress,mscSize);if e!=nil{m.failed=true;return e}
  image:=make([]byte,mscSize);copy(image,code)
@@ -47,7 +47,7 @@ func(m *MMIO) withMSCImage(code []byte,blocks uint32,serial string,restore [7]ui
 // TestMassStorageRead executes the actual SD reader without touching USB.
 // It restores SRAM after verified completion, even if the card read failed.
 func(m *MMIO) TestMassStorageRead(code []byte,blocks uint32,serial string,restore [7]uint32,flags uint32)(out MSCReadCheck,err error){
- if flags>3||flags&2!=0&&blocks<8{return out,fmt.Errorf("invalid MSC test mode")}
+ if flags>1{return out,fmt.Errorf("invalid MSC test mode")}
  err=m.withMSCImage(code,blocks,serial,restore,flags|4,func()error{
   if _,e:=execute(m.rw,mscAddress);e!=nil{m.failed=true;return fmt.Errorf("MSC SD test execution: %w",e)}
   raw,e:=readMemory(m.rw,mscAddress+mscResult,32)
@@ -55,7 +55,7 @@ func(m *MMIO) TestMassStorageRead(code []byte,blocks uint32,serial string,restor
   if len(raw)!=32||binary.LittleEndian.Uint32(raw)!=0x4d535450{m.failed=true;return fmt.Errorf("MSC SD test completion not confirmed")}
   w:=func(i int)uint32{return binary.LittleEndian.Uint32(raw[i*4:])}
   out=MSCReadCheck{w(1),w(2),w(3),w(4),w(5),w(6),w(7)}
-  expected:=uint32(1);if flags&2!=0{expected=8}
+  expected:=uint32(3)
   if out.Status>3||out.Blocks!=expected{return fmt.Errorf("invalid MSC SD test result")}
   return nil
  })
@@ -64,7 +64,7 @@ func(m *MMIO) TestMassStorageRead(code []byte,blocks uint32,serial string,restor
 
 // LaunchMassStorage hands control to the terminal, read-only SRAM firmware.
 func(m *MMIO) LaunchMassStorage(code []byte,blocks uint32,serial string,restore [7]uint32,flags uint32)(sent bool,err error){
- if flags>3{return false,fmt.Errorf("invalid MSC mode")}
+ if flags>1{return false,fmt.Errorf("invalid MSC mode")}
  err=m.withMSCImage(code,blocks,serial,restore,flags,func()error{
   var e error
   sent,e=execute(m.rw,mscAddress)
