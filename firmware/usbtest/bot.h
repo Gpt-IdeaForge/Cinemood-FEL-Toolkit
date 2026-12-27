@@ -1,6 +1,11 @@
 #ifndef CFT_BOT_H
 #define CFT_BOT_H
 #include <stdint.h>
+/* Stable identity; never encode medium presence or write protection in names. */
+#define CFT_SCSI_VENDOR "Idea    "
+#define CFT_SCSI_PRODUCT "Forge USB Disk  "
+#define CFT_USB_MANUFACTURER "IdeaForge"
+#define CFT_USB_PRODUCT "IdeaForge USB Disk"
 /* No block backend, no card, no writes. A removable SCSI LUN reports no medium. */
 typedef struct {
  uint8_t data[64], csw[13], key, asc;

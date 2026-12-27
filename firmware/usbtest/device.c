@@ -12,7 +12,7 @@ static bot_t bot;
 static unsigned configured,addr,halt_in,halt_out,need_reset;
 static unsigned state,offset;
 enum {WAIT_CBW,DATA_IN,WAIT_CLEAR,CSW,CSW_SENT,RESET_REQUIRED};
-static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,0,4,1,2,3,1};
+static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,1,4,1,2,3,1};
 static const uint8_t cfg[]={9,2,32,0,1,1,0,0x80,250,9,4,0,0,2,8,6,0x50,0,7,5,0x81,2,64,0,0,7,5,0x02,2,64,0,0};
 static void barrier(void){__asm__ volatile("dsb sy":::"memory");}
 static void sel(unsigned ep){R8(INDEX)=(uint8_t)ep;}
@@ -46,7 +46,7 @@ static void setup(const uint8_t*p){
   if(v==0x200){reply(cfg,sizeof(cfg),n);return;}
   if((v>>8)==3){
    if((v&255)==0){b[0]=4;b[1]=3;b[2]=9;b[3]=4;reply(b,4,n);return;}
-   const char*s=(v&255)==1?"Forge":(v&255)==2?"Cinemood USB Test":0;
+   const char*s=(v&255)==1?CFT_USB_MANUFACTURER:(v&255)==2?CFT_USB_PRODUCT:0;
    unsigned k=0;
    if(s){while(s[k]&&k<31){b[2+2*k]=(uint8_t)s[k];b[3+2*k]=0;k++;}}
    else if((v&255)==3){for(k=0;k<19;k++){b[2+2*k]=(uint8_t)SERIAL[k];b[3+2*k]=0;}}

@@ -8,7 +8,7 @@ static void cbw(uint8_t*c,unsigned op,unsigned h,unsigned in,unsigned len){
 int main(void){
  bot_t b;uint8_t c[31];bot_init(&b);
  cbw(c,0x12,96,1,6);c[19]=96;assert(!bot_plan(&b,c,31));assert(b.actual==36&&b.wire==96&&!b.status&&!b.stall_in);
- assert(!memcmp(b.data+8,"Forge   CFT USB Test    ",24));assert(b.csw[8]==60&&b.csw[4]==0x42);
+ assert(!memcmp(b.data+8,"Idea    Forge USB Disk  ",24));assert(!memcmp(b.data+32,"0401",4));assert(b.csw[8]==60&&b.csw[4]==0x42);
  cbw(c,0,0,0,6);assert(!bot_plan(&b,c,31));assert(b.status==1&&b.key==2&&b.asc==0x3a&&!b.stall_in);
  cbw(c,3,18,1,6);c[19]=18;assert(!bot_plan(&b,c,31));assert(b.data[2]==2&&b.data[12]==0x3a&&!b.status);
  cbw(c,0x25,8,1,10);assert(!bot_plan(&b,c,31));assert(b.stall_in&&b.csw[8]==8&&b.status==1);
