@@ -1,0 +1,60 @@
+name: Experimental A33 DRAM DCache V3
+on:
+  push:
+    branches: ['experiment/dram']
+    paths:
+      - 'firmware/dramtest/bench-dcache-v3.c'
+      - 'firmware/dramtest/entry-v3.S'
+      - 'firmware/dramtest/bench-dcache-v3.ld'
+      - 'firmware/dramtest/Cinemood-DRAM-DCache-V3.ps1.in'
+      - 'firmware/dramtest/render-v3.py'
+      - '.github/workflows/dram-dcache-v3.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native core tests
+        working-directory: firmware/dramtest
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -DHOST_TEST bench-dcache-v3.c -o /tmp/test-v3
+          /tmp/test-v3
+      - name: Compile ARM helper
+        working-directory: firmware/dramtest
+        run: |
+          set -euo pipefail
+          mkdir -p out-v3
+          clang --target=arm-none-eabi -mcpu=cortex-a7 -marm -mfloat-abi=soft -mno-unaligned-access -Os \
+            -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables \
+            -ffunction-sections -fdata-sections -nostdlib -Wall -Wextra -Werror -fuse-ld=lld \
+            -Wl,--gc-sections,--build-id=none,-T,bench-dcache-v3.ld entry-v3.S bench-dcache-v3.c -o out-v3/bench-dcache-v3.elf
+          for suffix in '' -21 -20 -19 -18 -17 -16 -15 -14; do
+            if command -v "llvm-objcopy$suffix" >/dev/null; then
+              "llvm-objcopy$suffix" -O binary out-v3/bench-dcache-v3.elf out-v3/Cinemood-DRAM-DCache-V3.bin
+              "llvm-objdump$suffix" -d out-v3/bench-dcache-v3.elf > out-v3/bench-dcache-v3-disassembly.txt
+              break
+            fi
+          done
+          test -s out-v3/Cinemood-DRAM-DCache-V3.bin
+          sha256sum out-v3/Cinemood-DRAM-DCache-V3.bin
+          echo "V3_PAYLOAD_BASE64=$(base64 -w0 out-v3/Cinemood-DRAM-DCache-V3.bin)"
+          python3 render-v3.py Cinemood-DRAM-DCache-V3.ps1.in out-v3/Cinemood-DRAM-DCache-V3.bin out-v3/Cinemood-DRAM-DCache-V3.ps1
+      - name: Parse PowerShell
+        run: |
+          pwsh -NoProfile -Command '$tokens=$null; $errors=$null; $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "firmware/dramtest/out-v3/Cinemood-DRAM-DCache-V3.ps1"),[ref]$tokens,[ref]$errors); if($errors.Count){$errors | Format-List; exit 1}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cinemood-DRAM-DCache-V3
+          path: |
+            firmware/dramtest/out-v3/Cinemood-DRAM-DCache-V3.ps1
+            firmware/dramtest/out-v3/Cinemood-DRAM-DCache-V3.bin
+            firmware/dramtest/out-v3/bench-dcache-v3-disassembly.txt
+            firmware/dramtest/bench-dcache-v3.c
+            firmware/dramtest/entry-v3.S
+            firmware/dramtest/bench-dcache-v3.ld
+            firmware/dramtest/COPYING
+          if-no-files-found: error
