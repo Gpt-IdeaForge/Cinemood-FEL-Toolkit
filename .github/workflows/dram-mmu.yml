@@ -1,0 +1,51 @@
+name: Experimental A33 MMU benchmark
+on:
+  push:
+    branches: ['experiment/dram']
+    paths:
+      - 'firmware/dramtest/bench-mmu.c'
+      - 'firmware/dramtest/Cinemood-DRAM-MMU.ps1.in'
+      - 'firmware/dramtest/render-icache.py'
+      - '.github/workflows/dram-mmu.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native core tests
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -DHOST_TEST firmware/dramtest/bench-mmu.c -o /tmp/test-mmu
+          /tmp/test-mmu
+      - name: Compile SRAM helper with preinstalled Clang
+        working-directory: firmware/dramtest
+        run: |
+          set -euo pipefail
+          clang --version
+          mkdir -p out
+          clang --target=arm-none-eabi -mcpu=cortex-a7 -marm -mfloat-abi=soft -mno-unaligned-access -Os \
+            -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables \
+            -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -nostdlib \
+            -Wall -Wextra -Werror -fuse-ld=lld -Wl,--gc-sections,--build-id=none,-T,dram.ld \
+            start.S bench-mmu.c -o out/bench-mmu.elf
+          for tool in llvm-objcopy llvm-objcopy-21 llvm-objcopy-20 llvm-objcopy-19 llvm-objcopy-18 llvm-objcopy-17 llvm-objcopy-16 llvm-objcopy-15 llvm-objcopy-14; do
+            if command -v "$tool" >/dev/null; then
+              "$tool" -O binary out/bench-mmu.elf out/Cinemood-DRAM-MMU.bin
+              break
+            fi
+          done
+          test -s out/Cinemood-DRAM-MMU.bin
+          sha256sum out/Cinemood-DRAM-MMU.bin
+          echo "MMU_PAYLOAD_BASE64=$(base64 -w0 out/Cinemood-DRAM-MMU.bin)"
+          python3 render-icache.py Cinemood-DRAM-MMU.ps1.in out/Cinemood-DRAM-MMU.bin out/Cinemood-DRAM-MMU.ps1
+      - name: Parse PowerShell
+        run: |
+          pwsh -NoProfile -Command '$tokens=$null; $errors=$null; $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "firmware/dramtest/out/Cinemood-DRAM-MMU.ps1"),[ref]$tokens,[ref]$errors); if($errors.Count){$errors | Format-List; exit 1}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cinemood-DRAM-MMU-PowerShell
+          path: firmware/dramtest/out/Cinemood-DRAM-MMU.ps1
+          if-no-files-found: error

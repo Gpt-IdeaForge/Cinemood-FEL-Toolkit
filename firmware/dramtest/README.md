@@ -90,3 +90,44 @@ MMU, D-cache, PMIC and DRAM controller are not changed. Do not execute the
 unfinished .ps1.in template; ready script is generated from it and the ARM
 binary. If EXEC return is not confirmed, cold-cycle the device.
 Native timing uses the same method as the original test.
+
+## I-Cache + MMU (этап 2b)
+
+После успешной инициализации DRAM выполнить `Cinemood-DRAM-MMU.ps1`,
+затем `Cinemood-DRAM-MMU.ps1 -Apply -ProbeOnly`. Только после успешного
+зондирования и восстановления — `Cinemood-DRAM-MMU.ps1 -Apply`.
+Сравниваются I-Cache и MMU+I-Cache при 480 МГц; D-cache выключен в обоих.
+Таблица ARMv7 short-descriptor 16 КиБ, адрес 0x47FFC000, резервируется и
+восстанавливается с проверкой SHA-256. Identity map: SRAM — Normal,
+cacheable для инструкций; периферийные регистры — Strongly-ordered/XN;
+таблица и области теста DRAM — Normal non-cacheable/XN; high vector ROM
+исполняемая. Остальные секции отсутствуют. Все 4096 дескрипторов
+проверяются до включения MMU. Допуск: измеренный профиль CPU/SCTLR,
+TTBCR=0, privileged ARM SVC/SYS, IRQ/FIQ masked, стек в low SRAM.
+Восстанавливаются SCTLR, TTBR0, TTBCR и DACR, сверяется CPSR control;
+I-cache и TLB инвалидируются, их исходное содержимое не сохраняется.
+При неподтверждённом возврате или восстановлении не повторять
+автоматически, холодный перезапуск. Тестовые буферы перезаписываются.
+-Mode Both/ICache/MMU, -MiB 16/32/64/128, по умолчанию 32.
+MMU инициализируется только на время нативного блока, не глобально.
+SD, PMIC и частоты не меняются. Тестирование на аппаратуре необходимо.
+
+## I-cache + MMU (stage 2b)
+
+After successful DRAM initialization run `Cinemood-DRAM-MMU.ps1`,
+then `Cinemood-DRAM-MMU.ps1 -Apply -ProbeOnly`. Only after successful
+probe and restoration run `Cinemood-DRAM-MMU.ps1 -Apply`.
+Compares I-cache with MMU+I-cache at 480 MHz, D-cache off in both.
+ARMv7 16 KiB short-descriptor translation table at 0x47FFC000 is backed up
+and restored with SHA-256 verification. Identity map: SRAM Normal,
+instruction-cacheable; peripherals Strongly-ordered/XN; table and test
+DRAM Normal non-cacheable/XN; high vector ROM executable. Other sections
+unmapped. All 4096 descriptors verified before enabling MMU.
+Requires measured CPU/SCTLR profile, TTBCR=0, ARM privileged SVC/SYS,
+IRQ/FIQ masked, low SRAM stack. SCTLR, TTBR0, TTBCR and DACR restored,
+CPSR control checked; I-cache and TLB invalidated, not content-restored.
+If native return or restoration cannot be confirmed, do not retry
+automatically: cold power-cycle. Benchmark buffers overwritten.
+-Mode Both/ICache/MMU, -MiB 16/32/64/128, default 32.
+MMU enabled only during each native block, not globally.
+No SD, PMIC or clock changes. Hardware validation required.
