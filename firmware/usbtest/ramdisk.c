@@ -48,7 +48,7 @@ int ramdisk_init(uint8_t*d,uint32_t blocks,unsigned fill,uint32_t seed){
  uint8_t*f=b+RESERVED*512;w32(f,0x0ffffff8);w32(f+4,0xffffffff);
  for(unsigned c=2;c<FIRST;c++)w32(f+c*4,0x0fffffff);
  chain(f,FIRST,BENCH);chain(f,FIRST+BENCH,big);bytes(f+fat*512,f,fat*512);
- static const char readme[]="IdeaForge USB Disk\r\nCinemood FEL Toolkit 0.5.2\r\nVolatile RAM disk, read-only. Data is lost when leaving Mass Storage.\r\n";
+ static const char readme[]="IdeaForge USB Disk\r\nCinemood FEL Toolkit 0.5.5\r\nVolatile RAM disk. Data is lost when leaving Mass Storage.\r\n";
  static const char info[]="benchmark.bin: 32 MiB. largefile.bin: half the disk size. Pseudorandom test data.\r\n";
  uint8_t*r=cluster(d,data,2);entry(r,"IdeaForge  ",8,0,0);entry(r+32,"README  TXT",0x20,3,sizeof(readme)-1);entry(r+64,"DOCS       ",0x10,4,0);
  file(r+96,"BENCHM~1BIN","benchmark.bin",FIRST,BENCH*512u);

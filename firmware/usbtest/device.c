@@ -1,4 +1,4 @@
-/* 0.5.4: volatile read-only RAM disk, USB HS double FIFO + DMA / FS PIO. No SD access. */
+/* 0.5.5: volatile RAM disk, optional writes, HS double FIFO + DMA IN/OUT. No SD access. */
 #include "bot.h"
 #include "keyhold.h"
 #include "ramdisk.h"
@@ -26,7 +26,8 @@ static unsigned configured,addr,halt_in,halt_out,need_reset;
 static unsigned state,offset,mps=64,ejected;
 static uint32_t disk_blocks,detach_at,stop_at;
 static unsigned detach_pending,deconfig_pending,had_config,stop_pending;
-static unsigned dma_active;
+static unsigned dma_active,dma_rx,disk_writable;
+static uint32_t rx_at;
 static uint32_t dma_bytes,dma_at;
 #define DMA_START 0x80000000u
 #define DMA_CH0 1u
@@ -35,12 +36,13 @@ static uint32_t dma_bytes,dma_at;
 static keyhold_t keyhold;
 static uint32_t old_key_ctrl,old_key_intc;
 static unsigned keys_enabled;
-enum {WAIT_CBW,DATA_IN,WAIT_CLEAR,CSW,CSW_SENT,RESET_REQUIRED,DMA_IN,DMA_DRAIN};
-static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,4,5,1,2,3,1};
+enum {WAIT_CBW,DATA_IN,WAIT_CLEAR,CSW,CSW_SENT,RESET_REQUIRED,DMA_IN,DMA_DRAIN,DATA_OUT,DMA_OUT};
+static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,5,5,1,2,3,1};
 static const uint8_t qualifier[]={10,6,0,2,0,0,0,64,1,0};
 static const uint8_t cfg[]={9,2,32,0,1,1,0,0x80,250,9,4,0,0,2,8,6,0x50,0,7,5,0x81,2,64,0,0,7,5,0x02,2,64,0,0};
 static void barrier(void){__asm__ volatile("dsb sy":::"memory");}
 static void sel(unsigned ep){R8(INDEX)=(uint8_t)ep;}
+#include "dma_rx.h"
 static unsigned min(unsigned a,unsigned b){return a<b?a:b;}
 static unsigned val(const volatile uint8_t*p){return p[0]|((unsigned)p[1]<<8);}
 static void get(unsigned ep,uint8_t*p,unsigned n){while(n--)*p++=R8(ep*4);}
@@ -60,14 +62,15 @@ static void dma_tx_pio(void){
 }
 static unsigned dma_stop(void){
  if(!dma_active)return 1;
- R32(DMA_CFG)=DMA_TX_CONFIG;barrier(); // clear START, never re-use an active channel
+ R32(DMA_CFG)=dma_rx?CFT_DMA_RX_CONFIG:DMA_TX_CONFIG;barrier(); // stop before touching FIFO
  uint32_t until=timer32();
  while(R32(DMA_CFG)&DMA_START){
   if((uint32_t)(timer32()-until)>240000u)return 0; // 10 ms max
  }
  R16(DMA_IE)&=(uint16_t)~DMA_CH0;
  R32(DMA_IRQ)=DMA_CH0;barrier();
- dma_tx_pio();dma_active=0;dma_bytes=0;
+ if(dma_rx)dma_rx_disable();else dma_tx_pio();
+ dma_active=0;dma_rx=0;dma_bytes=0;
  return 1;
 }
 static void dma_abort(void){
@@ -86,26 +89,31 @@ static unsigned dma_init(void){
  R32(DMA_IRQ)=DMA_CH0;barrier();
  return !(R16(DMA_IRQ)&DMA_CH0);
 }
-static unsigned dma_begin(const uint8_t*p,uint32_t n){
+static unsigned dma_begin(const uint8_t*p,uint32_t n,unsigned rx){
  // Validate again at the actual physical address before programming DMA.
  if(dma_active||!p||n!=dma_chunk((uint32_t)(uintptr_t)p,n,disk_blocks,mps)
      ||(R32(DMA_CFG)&DMA_START))return 0;
- sel(1);if(R16(TXCSR)&3u)return 0;
+ if(rx){
+  if(!disk_writable||p!=bot_write_payload(&bot,offset,n))return 0;
+  sel(2);unsigned csr=R16(RXCSR);
+  if((csr&CFT_RXCSR_ERRORS)||((csr&1u)&&R16(COUNT)!=512))return 0;
+ }else{sel(1);if(R16(TXCSR)&3u)return 0;}
+ uint32_t config=rx?CFT_DMA_RX_CONFIG:DMA_TX_CONFIG;
  R32(DMA_IRQ)=DMA_CH0;barrier();
  if(R16(DMA_IRQ)&DMA_CH0)return 0;
- R32(DMA_CFG)=DMA_TX_CONFIG;
+ R32(DMA_CFG)=config;
  R32(DMA_ADDR)=(uint32_t)(uintptr_t)p;
  R32(DMA_LEN)=n;
  barrier();
- if((R32(DMA_CFG)&0x07ff001fu)!=DMA_TX_CONFIG||
+ if((R32(DMA_CFG)&0x07ff001fu)!=config||
     R32(DMA_ADDR)!=(uint32_t)(uintptr_t)p||R32(DMA_LEN)!=n)return 0;
- R8(TXCSR+1)=(uint8_t)(DMA_TXCSR>>8);barrier();
+ if(rx)dma_rx_enable();else{R8(TXCSR+1)=(uint8_t)(DMA_TXCSR>>8);barrier();}
  R16(DMA_IE)|=DMA_CH0;barrier();
- dma_bytes=n;dma_at=timer32();dma_active=1;state=DMA_IN;
- R32(DMA_CFG)=DMA_START|DMA_TX_CONFIG;barrier();
+ dma_bytes=n;dma_at=timer32();dma_active=1;dma_rx=rx;state=rx?DMA_OUT:DMA_IN;
+ R32(DMA_CFG)=DMA_START|config;barrier();
  return 1;
 }
-static void reset_bot(void){bot_init(&bot);bot_medium(&bot,(const uint8_t*)RAM_BASE,disk_blocks);}
+static void reset_bot(void){bot_init(&bot);if(disk_writable)bot_medium_rw(&bot,(uint8_t*)RAM_BASE,disk_blocks);else bot_medium(&bot,(const uint8_t*)RAM_BASE,disk_blocks);}
 static void endpoints(void){
  dma_abort();
  mps=(R8(POWER)&0x10)?512:64;
@@ -210,6 +218,16 @@ static void poll_bot(void){
   if(!done||done>bot.wire-offset){bad();return;}
   offset+=done;state=DATA_IN;
  }
+ if(state==DMA_OUT){
+  sel(2);if((R16(RXCSR)&CFT_RXCSR_ERRORS)||(uint32_t)(timer32()-dma_at)>120000000u){bad();return;}
+  if(!(R16(DMA_IRQ)&DMA_CH0))return;
+  uint32_t done=dma_bytes;barrier();
+  if(!dma_stop()){dma_abort();bad();return;}
+  // Completion latch is the vendor's programmed-length completion event.
+  // Never clear pending RXPKTRDY: a subsequent bank may be the next chunk.
+  if(!done||!bot_write_payload(&bot,offset,done)){bad();return;}
+  offset+=done;rx_at=timer32();state=DATA_OUT;
+ }
  if(state==WAIT_CBW){
   if(halt_out||halt_in)return;
   sel(2);if(!(R16(RXCSR)&1))return;
@@ -218,8 +236,28 @@ static void poll_bot(void){
   get(2,c,31);R16(RXCSR)=0;detach_pending=stop_pending=0;
   if(bot_plan(&bot,c,31)){bad();return;}
   offset=0;if(bot.stall_out)halt(2,1);
-  state=bot.wire?DATA_IN:bot.stall_in?WAIT_CLEAR:CSW;
+  state=bot.wire?(bot.write_blocks?DATA_OUT:DATA_IN):bot.stall_in?WAIT_CLEAR:CSW;
+  rx_at=timer32();
   if(state==WAIT_CLEAR)halt(1,1);
+ }
+ if(state==DATA_OUT){
+  if(!disk_writable||halt_out||!bot.write_blocks||offset>bot.wire){bad();return;}
+  if(offset<bot.wire){
+   if((uint32_t)(timer32()-rx_at)>120000000u){bad();return;}
+   uint8_t*p=bot_write_payload(&bot,offset,bot.wire-offset);
+   if(!p){bad();return;}
+   uint32_t len=dma_chunk((uint32_t)(uintptr_t)p,bot.wire-offset,disk_blocks,mps);
+   if(len){if(!dma_begin(p,len,1))bad();return;}
+   sel(2);unsigned csr=R16(RXCSR);
+   if(csr&CFT_RXCSR_ERRORS){bad();return;}
+   if(!(csr&1u))return;
+   unsigned n=R16(COUNT);
+   if(n!=min(mps,bot.wire-offset)||!(p=bot_write_payload(&bot,offset,n))||(n&3u)){bad();return;}
+   uint32_t*w=(uint32_t*)p;
+   for(unsigned k=0;k<n/4;k++)w[k]=R32(8);
+   barrier();R16(RXCSR)=0;offset+=n;rx_at=timer32();return;
+  }
+  barrier();state=CSW;
  }
  if(state==WAIT_CLEAR){if(halt_in)return;state=CSW;}
  if(halt_in)return;
@@ -229,7 +267,7 @@ static void poll_bot(void){
    if(mps==512){
     const uint8_t*p=bot_payload(&bot,offset,bot.wire-offset);
     uint32_t len=p?dma_chunk((uint32_t)(uintptr_t)p,bot.wire-offset,disk_blocks,mps):0;
-    if(len){if(R16(TXCSR)&3u)return;if(!dma_begin(p,len))bad();return;}
+    if(len){if(R16(TXCSR)&3u)return;if(!dma_begin(p,len,0))bad();return;}
    }
    unsigned n=min(mps,bot.wire-offset);
    const uint8_t*p=bot_payload(&bot,offset,n);
@@ -261,7 +299,7 @@ static void keys_init(void){
 static void disconnect_delay(void){
  uint32_t t=timer32();while((uint32_t)(timer32()-t)<2400000u){}
 }
-/* Immutable RAM disk, hence no writes to finish. Only after a physical
+/* Volatile RAM disk: acknowledged writes are in DRAM, all data is lost at reset. Only after a physical
  * long press and verified RTC marker do we detach and reset. The real
  * boot0 must honor/consume this vendor FEL flag; no direct ROM jump. */
 static unsigned request_fel(void){
@@ -312,7 +350,7 @@ static unsigned vbus_lost(void){
 }
 static unsigned host_detached(void){
  // A previously accepted explicit STOP can remain queued if the host
- // removes the interface before taking the CSW. Only the read-only disk
+ // removes the interface before taking the CSW. Only the volatile RAM disk
  // permits this bounded escape; ordinary idle/suspend is never enough.
  if(stop_pending&&(uint32_t)(timer32()-stop_at)>=12000000u)return 1;
  if(deconfig_pending){
@@ -323,13 +361,15 @@ static unsigned host_detached(void){
 }
 void usb_main(void){
  disk_blocks=MMIO32(RAM_CONFIG+4);
- if(MMIO32(RAM_CONFIG+36)!=1||MMIO32(RAM_CONFIG)!=RAM_MAGIC||!ramdisk_size_ok(disk_blocks)||MMIO32(RAM_CONFIG+8)>1||!MMIO32(RAM_CONFIG+32)||!cache_enable(disk_blocks)){
+ unsigned flags=MMIO32(RAM_CONFIG+36);disk_writable=(flags>>1)&1u;
+ if((flags!=1&&flags!=3)||MMIO32(RAM_CONFIG)!=RAM_MAGIC||!ramdisk_size_ok(disk_blocks)||MMIO32(RAM_CONFIG+8)>1||!MMIO32(RAM_CONFIG+32)||!cache_enable(disk_blocks)){
   if(request_fel())return_fel();for(;;){}
  }
  // Re-use the verified, powered BootROM PHY. No shared register writes.
  R8(POWER)=0;barrier();
  if(!ramdisk_init((uint8_t*)RAM_BASE,disk_blocks,MMIO32(RAM_CONFIG+8),MMIO32(RAM_CONFIG+32))){if(request_fel())return_fel();for(;;){}}
- cache_publish_ramdisk();
+ if(disk_writable){if(!cache_ramdisk_nc(disk_blocks)){if(request_fel())return_fel();for(;;){}}}
+ else cache_publish_ramdisk();
  if(!dma_init()){if(request_fel())return_fel();for(;;){}}
  disconnect_delay();
  R16(TXIE)=1;R16(RXIE)=0;R8(IE)=0x27;
@@ -343,7 +383,7 @@ void usb_main(void){
   if(!exit_pending||state!=WAIT_CBW)poll_bot();
   if(!exit_pending&&(ejected||host_detached()||poll_keys()||vbus_lost())){exit_pending=1;exit_start=timer32();}
   // Let an outstanding BOT response finish, do not accept a new CBW.
-  // Bounded escape for a stalled host is safe ONLY with this immutable synthetic test medium.
+  // Bounded escape for a stalled host is safe for hardware ONLY with this volatile test medium; RAM data may be lost.
   if(exit_pending&&(!configured||state==WAIT_CBW||state==RESET_REQUIRED||(uint32_t)(timer32()-exit_start)>=12000000u)){
    if(request_fel())return_fel();
    exit_pending=0;ejected=0;detach_pending=deconfig_pending=stop_pending=0; // flag unavailable; leave USB active, require another press

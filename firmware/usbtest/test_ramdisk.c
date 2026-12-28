@@ -47,7 +47,15 @@ static void check(unsigned blocks){
  c[19]=0;assert(!bot_plan(&bot,c,31)&&bot.eject);
  c[19]=1;assert(!bot_plan(&bot,c,31)&&!bot.eject);
  c[19]=0x20;assert(!bot_plan(&bot,c,31)&&!bot.eject);
+ bot_medium_rw(&bot,d,blocks);
+ cbw(c,0x2a,512,0,10);c[23]=1;lba(c,blocks-1);
+ assert(!bot_plan(&bot,c,31)&&!bot.status&&bot_write_payload(&bot,0,512)==d+sz-512);
+ memset(bot_write_payload(&bot,0,512),0x5c,512);
+ cbw(c,0x28,512,1,10);c[23]=1;lba(c,blocks-1);
+ assert(!bot_plan(&bot,c,31)&&bot_byte(&bot,0)==0x5c&&bot_byte(&bot,511)==0x5c);
+ cbw(c,0x2a,1024,0,10);c[23]=2;lba(c,blocks-1);
+ assert(!bot_plan(&bot,c,31)&&bot.status==1&&!bot_write_payload(&bot,0,512));
  assert(ramdisk_init(d,blocks,0,seed));for(unsigned i=0;i<sz;i++)assert(!d[i]);
- free(d);printf("PASS: %u MiB FAT32, directory/file data, RAM BOT bounds, RO, eject and blank disk\n",blocks/2048);
+ free(d);printf("PASS: %u MiB FAT32, directory/file data, RAM BOT bounds, RO/RW, eject and blank disk\n",blocks/2048);
 }
 int main(void){check(262144);check(524288);check(1048576);}

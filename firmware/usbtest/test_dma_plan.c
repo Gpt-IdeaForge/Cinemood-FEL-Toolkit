@@ -1,7 +1,21 @@
 #include "dma_plan.h"
 #include <assert.h>
 #include <stdio.h>
+static uint8_t regs[2]={0x03,0},trace[6];static unsigned samples,endpoint;
+#define RXCSR 0
+#define R8(o) regs[(o)]
+static void sel(unsigned ep){endpoint=ep;}
+static void barrier(void){assert(samples<6);trace[samples++]=regs[1];}
+#include "dma_rx.h"
+static void rx_config(void){
+ assert(CFT_DMA_RX_CONFIG==0x02000012u);
+ dma_rx_enable();dma_rx_disable();
+ assert(endpoint==2&&samples==6&&regs[0]==3&&regs[1]==0);
+ assert(trace[0]==8&&trace[1]==0xa8&&trace[2]==0xa0&&trace[3]==0xa8&&trace[4]==8&&trace[5]==0);
+ puts("RX DMA direction, EP2, AUTO_CLEAR/mode toggle and low-byte preservation verified");
+}
 int main(void){
+ rx_config();
  for(uint32_t blocks=RAM_MIN_BLOCKS;blocks<=RAM_MAX_BLOCKS;blocks*=2){
   uint32_t end=RAM_BASE+blocks*512u;
   assert(dma_chunk(RAM_BASE,512,blocks,512)==0);

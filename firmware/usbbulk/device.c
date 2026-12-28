@@ -26,7 +26,10 @@ static uint32_t total,offset,pio_bytes,dma_done,dma_count,mismatches,started,ela
 static const uint8_t *ep0_ptr;
 static unsigned ep0_left,ep0_zlp,ep0_active;
 static uint8_t ep0_buf[64];
-static unsigned dma_active;
+static unsigned dma_active,dma_rx;
+#define CFT_RX_BASE (RAM_BASE+2u*CFT_BUFFER)
+#define CFT_GUARD 512u
+#define CFT_GUARD_WORD 0x6ab93c5du
 static uint32_t dma_bytes,dma_at;
 #define DMA_START 0x80000000u
 #define DMA_CH0 1u
@@ -37,6 +40,7 @@ static uint32_t old_key_ctrl,old_key_intc;
 static unsigned keys_enabled;
 static void barrier(void){__asm__ volatile("dsb sy":::"memory");}
 static void sel(unsigned ep){R8(INDEX)=(uint8_t)ep;}
+#include "../usbtest/dma_rx.h"
 static unsigned min(unsigned a,unsigned b){return a<b?a:b;}
 static unsigned val(const volatile uint8_t*p){return p[0]|((unsigned)p[1]<<8);}
 static void get(unsigned ep,uint8_t*p,unsigned n){while(n--)*p++=R8(ep*4);}
@@ -56,14 +60,15 @@ static void dma_tx_pio(void){
 }
 static unsigned dma_stop(void){
  if(!dma_active)return 1;
- R32(DMA_CFG)=DMA_TX_CONFIG;barrier(); // clear START, never re-use an active channel
+ R32(DMA_CFG)=dma_rx?CFT_DMA_RX_CONFIG:DMA_TX_CONFIG;barrier(); // clear START
  uint32_t until=timer32();
  while(R32(DMA_CFG)&DMA_START){
   if((uint32_t)(timer32()-until)>240000u)return 0; // 10 ms max
  }
  R16(DMA_IE)&=(uint16_t)~DMA_CH0;
  R32(DMA_IRQ)=DMA_CH0;barrier();
- dma_tx_pio();dma_active=0;dma_bytes=0;
+ if(dma_rx)dma_rx_disable();else dma_tx_pio();
+ dma_active=0;dma_rx=0;dma_bytes=0;
  return 1;
 }
 static void dma_abort(void){
@@ -82,23 +87,28 @@ static unsigned dma_init(void){
  R32(DMA_IRQ)=DMA_CH0;barrier();
  return !(R16(DMA_IRQ)&DMA_CH0);
 }
-static unsigned dma_begin(const uint8_t*p,uint32_t n){
+static unsigned dma_begin(const uint8_t*p,uint32_t n,unsigned rx){
  // Validate again at the actual physical address before programming DMA.
- if(dma_active||!p||(uintptr_t)p!=RAM_BASE||n!=CFT_BUFFER||mps!=512
+ if(dma_active||!p||(uintptr_t)p!=(rx?CFT_RX_BASE:RAM_BASE)||n!=CFT_BUFFER||mps!=512
      ||(R32(DMA_CFG)&DMA_START))return 0;
- sel(1);if(R16(TXCSR)&3u)return 0;
+ if(rx){
+  sel(2);unsigned csr=R16(RXCSR);
+  if((csr&CFT_RXCSR_ERRORS)||((csr&1u)&&R16(COUNT)!=512))return 0;
+  cache_rx_range(CFT_RX_BASE,CFT_BUFFER,1);
+ }else{sel(1);if(R16(TXCSR)&3u)return 0;}
+ uint32_t config=rx?CFT_DMA_RX_CONFIG:DMA_TX_CONFIG;
  R32(DMA_IRQ)=DMA_CH0;barrier();
  if(R16(DMA_IRQ)&DMA_CH0)return 0;
- R32(DMA_CFG)=DMA_TX_CONFIG;
+ R32(DMA_CFG)=config;
  R32(DMA_ADDR)=(uint32_t)(uintptr_t)p;
  R32(DMA_LEN)=n;
  barrier();
- if((R32(DMA_CFG)&0x07ff001fu)!=DMA_TX_CONFIG||
+ if((R32(DMA_CFG)&0x07ff001fu)!=config||
     R32(DMA_ADDR)!=(uint32_t)(uintptr_t)p||R32(DMA_LEN)!=n)return 0;
- R8(TXCSR+1)=(uint8_t)(DMA_TXCSR>>8);barrier();
+ if(rx)dma_rx_enable();else{R8(TXCSR+1)=(uint8_t)(DMA_TXCSR>>8);barrier();}
  R16(DMA_IE)|=DMA_CH0;barrier();
- dma_bytes=n;dma_at=timer32();dma_active=1;state=2;
- R32(DMA_CFG)=DMA_START|DMA_TX_CONFIG;barrier();
+ dma_bytes=n;dma_at=timer32();dma_active=1;dma_rx=rx;state=2;
+ R32(DMA_CFG)=DMA_START|config;barrier();
  return 1;
 }
 /* Only these five KEYADC flags are W1C. IRQ delivery remains masked by
@@ -166,7 +176,7 @@ static unsigned vbus_lost(void){
  started=now;pending=1;return 0;
 }
 /* Private test VID/PID 1209:0002, never use in distributed hardware. */
-static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,2,0,4,5,1,2,3,1};
+static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,2,0,5,5,1,2,3,1};
 static const uint8_t qualifier[]={10,6,0,2,0,0,0,64,1,0};
 static const uint8_t cfg[]={9,2,32,0,1,1,0,0x80,250,9,4,0,0,2,0xff,0x51,0x01,0,7,5,0x81,2,64,0,0,7,5,0x02,2,64,0,0};
 static void endpoints(void){
@@ -245,9 +255,9 @@ static void setup(const uint8_t*p){
   if(state>=1&&state<=3){fail(5);}halt(i==0x81?1:2,r==3);ack();return;
  }else if(t==0x81&&r==10&&!v&&!i&&n==1&&configured){b[0]=0;reply(b,1,n);return;}
  else if(t==1&&r==11&&!v&&!i&&!n&&configured){ack();return;}
- // START: wValue MiB, wIndex mode (0 PIO IN, 1 DMA IN, 2 PIO OUT).
+ // START: wValue MiB, wIndex mode (0 PIO IN, 1 DMA IN, 2 PIO OUT, 3 DMA OUT).
  else if(t==0x40&&r==0xb0&&!n&&configured&&(state==0||state==4)&&!errcode&&!halt_in&&!halt_out&&stream_mode_ok(i,v,mps)){
-  if(i==1){if(!dma_init()){errcode=8;state=5;stall();return;}}else{R8(VEND)=0;barrier();}
+  if(i==1||i==3){if(!dma_init()){errcode=8;state=5;stall();return;}}else{R8(VEND)=0;barrier();}
   mode=i;total=(uint32_t)v<<20;offset=pio_bytes=dma_done=dma_count=mismatches=elapsed=0;
   started=timer32();state=1;ack();return;
  }else if(t==0xc0&&r==0xb1&&!v&&!i&&configured){status_reply(n);return;}
@@ -273,17 +283,38 @@ static void poll_control(void){
   else{while(n--)(void)R8(0);stall();}
  }else if(ep0_active&&(tx&1)&&!(csr&2)){ep0_next();}
 }
-static void finished(void){elapsed=timer32()-started;state=4;}
+static void finished(void){
+ if(mode==3){
+  cache_rx_range(CFT_RX_BASE-CFT_GUARD,CFT_GUARD,0);
+  cache_rx_range(CFT_RX_BASE+CFT_BUFFER,CFT_GUARD,0);
+  const uint32_t*a=(const uint32_t*)(CFT_RX_BASE-CFT_GUARD),*b=(const uint32_t*)(CFT_RX_BASE+CFT_BUFFER);
+  for(unsigned i=0;i<CFT_GUARD/4;i++)if(a[i]!=CFT_GUARD_WORD||b[i]!=CFT_GUARD_WORD)mismatches++;
+ }
+ elapsed=timer32()-started;state=4;
+}
 static void poll_stream(void){
  if(!configured||state<1||state>3)return;
  // Bound even a stalled/abandoned benchmark, service EP0 and keys throughout.
  if((uint32_t)(timer32()-started)>1440000000u){fail(1);return;}
  if(state==2||state==3){
   if((uint32_t)(timer32()-dma_at)>120000000u){fail(2);return;}
+  if(mode==3){sel(2);if(R16(RXCSR)&CFT_RXCSR_ERRORS){fail(9);return;}}
   if(state==2){if(!(R16(DMA_IRQ)&DMA_CH0))return;R32(DMA_IRQ)=DMA_CH0;barrier();state=3;}
-  sel(1);if(R16(TXCSR)&3u)return;
+  if(mode==1){sel(1);if(R16(TXCSR)&3u)return;}
   uint32_t done=dma_bytes;if(!dma_stop()||done!=CFT_BUFFER||done>total-offset){fail(3);return;}
+  if(mode==3){
+   // Verify every word, with the absolute stream offset rather than a
+   // repeated pattern: a stale buffer from a prior chunk cannot pass.
+   cache_rx_range(CFT_RX_BASE,CFT_BUFFER,0);
+   const uint32_t*w=(const uint32_t*)(uintptr_t)CFT_RX_BASE;
+   for(unsigned k=0;k<CFT_WORDS;k++)if(w[k]!=stream_word(offset/4+k))mismatches++;
+  }
   dma_done+=done;dma_count++;offset+=done;state=1;
+ }
+ if(mode==3){
+  if(offset==total){finished();return;}
+  if(!dma_begin((const uint8_t*)CFT_RX_BASE,CFT_BUFFER,1))fail(7);
+  return;
  }
  if(mode==2){
   sel(2);if(offset==total){finished();return;}if(!(R16(RXCSR)&1))return;
@@ -296,7 +327,7 @@ static void poll_stream(void){
  sel(1);if(R16(TXCSR)&((offset==total||mode==1)?3u:1u))return;
  if(offset==total){finished();return;}
  if(mode==1){
-  if(!dma_begin((const uint8_t*)RAM_BASE,CFT_BUFFER))fail(7);
+  if(!dma_begin((const uint8_t*)RAM_BASE,CFT_BUFFER,0))fail(7);
   return;
  }
  const uint32_t*w=(const uint32_t*)(uintptr_t)(RAM_BASE+(offset&(CFT_BUFFER-1)));
@@ -305,12 +336,15 @@ static void poll_stream(void){
 }
 void usb_main(void){
  dpb=1;
- // FEL LaunchUSBTest format reused, fixed 128 MiB mapping, only 128 KiB written.
- if(MMIO32(RAM_CONFIG+8)!=1||MMIO32(RAM_CONFIG)!=RAM_MAGIC||MMIO32(RAM_CONFIG+4)!=RAM_MIN_BLOCKS||!cache_enable(RAM_MIN_BLOCKS)){
+ // FEL LaunchUSBTest format reused, fixed 128 MiB mapping; separate RX buffer and guards.
+ if(MMIO32(RAM_CONFIG+36)!=1||MMIO32(RAM_CONFIG+8)!=1||MMIO32(RAM_CONFIG)!=RAM_MAGIC||MMIO32(RAM_CONFIG+4)!=RAM_MIN_BLOCKS||!cache_enable(RAM_MIN_BLOCKS)){
   if(request_fel())return_fel();for(;;){}
  }
  R8(POWER)=0;barrier();
  uint32_t*w=(uint32_t*)RAM_BASE;for(unsigned i=0;i<CFT_WORDS;i++)w[i]=stream_word(i);
+ uint32_t*rx=(uint32_t*)CFT_RX_BASE;for(unsigned i=0;i<CFT_WORDS;i++)rx[i]=~stream_word(i);
+ uint32_t*before=(uint32_t*)(CFT_RX_BASE-CFT_GUARD),*after=(uint32_t*)(CFT_RX_BASE+CFT_BUFFER);
+ for(unsigned i=0;i<CFT_GUARD/4;i++)before[i]=after[i]=CFT_GUARD_WORD;
  cache_publish_ramdisk();R8(VEND)=0;barrier();
  disconnect_delay();
  R16(TXIE)=1;R16(RXIE)=0;R8(IE)=0x27;

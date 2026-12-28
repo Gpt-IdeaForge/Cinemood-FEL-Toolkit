@@ -16,10 +16,13 @@ typedef struct {
  uint8_t data[64], csw[13], key, asc;
  uint32_t wire, actual, host, read_lba, blocks;
  const uint8_t *medium;
- uint8_t in, status, stall_in, stall_out, reset_after, read_blocks, eject;
+ uint8_t *writable;
+ uint8_t in, status, stall_in, stall_out, reset_after, read_blocks, write_blocks, eject;
 } bot_t;
 void bot_init(bot_t *b);
 void bot_medium(bot_t *b,const uint8_t *medium,uint32_t blocks);
+void bot_medium_rw(bot_t *b,uint8_t *medium,uint32_t blocks);
+uint8_t *bot_write_payload(const bot_t *b,uint32_t offset,uint32_t n);
 const uint8_t *bot_payload(const bot_t *b,uint32_t offset,uint32_t n);
 int bot_plan(bot_t *b,const uint8_t *cbw,unsigned n);
 uint8_t bot_byte(const bot_t *b,uint32_t offset);

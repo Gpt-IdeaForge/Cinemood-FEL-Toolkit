@@ -51,7 +51,7 @@ func bulkBody()string{
  }
  switch last.state{
  case "ready":return tr("Прямой обмен USB, без диска и SCSI. В High Speed всегда используется двойной FIFO. Подключите тестовый интерфейс и запустите замеры.","Direct USB without a disk or SCSI. High Speed always uses double FIFO. Connect the test interface and run the measurements.")
- case "bulk_ready":return tr("Запустите тест PIO и DMA IN, а также PIO OUT с проверкой данных. Удержание «Вправо» также возвращает в FEL.","Run PIO and DMA IN and verified PIO OUT. Holding Right also returns to FEL.")
+ case "bulk_ready":return tr("Запустите тест PIO и DMA в обоих направлениях с проверкой данных. Удержание «Вправо» также возвращает в FEL.","Run PIO and DMA in both directions with data verification. Holding Right also returns to FEL.")
  case "bulk_driver","bulk_wait":return bulkView(last).body
  default:return tr("Интерфейс не обнаружен. Переподключите кубик или войдите в FEL вручную.","Interface not detected. Reconnect or manually enter FEL.")
  }
@@ -115,7 +115,7 @@ func launchBulk(key,serial string)(bool,error){
  profile,e:=fel.PrepareDRAM(t,v,init,128);if e!=nil{return false,e};bulkReport(profile)
  if e=t.SetTimeout(3000);e!=nil{return false,e}
  // Reuse SRAM handoff format; this payload requires the fixed double-FIFO flag.
- return fel.LaunchUSBTest(t,v,code,serial,true,128,true)
+ return fel.LaunchUSBTest(t,v,code,serial,true,128,true,false)
 }
 func runBulk(key string,exit bool)error{
  inv,e:=winusb.Scan();if e!=nil{return e}
@@ -129,9 +129,9 @@ func runBulk(key string,exit bool)error{
  mib:=32;speed:="HS";fifo:="single"
  if s.Packet==64{mib=4;speed="FS"}else if s.Packet==512&&s.Double==1{fifo="double"}else{return fmt.Errorf("HS double FIFO not confirmed: %+v",s)}
  bulkReport(fmt.Sprintf("%s | packet %d | FIFO %s | %d MiB per pass | WinUSB QD=1 | full integrity verification",speed,s.Packet,fifo,mib))
- // DMA last: retain PIO results if the experimental engine stalls.
- for _,mode:=range []int{0,2,1}{
-  if mode==1&&s.Packet!=512{bulkReport("DMA IN skipped: USB Full Speed");continue}
+ // Keep established PIO and DMA IN tests first; experimental DMA OUT last.
+ for _,mode:=range []int{0,2,1,3}{
+  if (mode==1||mode==3)&&s.Packet!=512{bulkReport("DMA skipped: USB Full Speed");continue}
   for _,k:=range []int{4,64,1024}{
    if mode==2&&k==4{continue}
    bulkReport(fmt.Sprintf("Running mode %d | %d KiB ...",mode,k))

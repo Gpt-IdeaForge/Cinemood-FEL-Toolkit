@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
-      - name: Test read-only SCSI BOT
+      - name: Test SCSI BOT read-only and writable modes
         run: |
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/bot.c firmware/usbtest/test_bot.c -o /tmp/test-usb
           /tmp/test-usb
@@ -31,7 +31,7 @@ jobs:
         run: |
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/{bot,ramdisk,test_ramdisk}.c -o /tmp/test-ramdisk
           /tmp/test-ramdisk
-      - name: Test HS USB DMA range and packet planning
+      - name: Test HS USB DMA range, packet planning and RX configuration
         run: |
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/test_dma_plan.c -o /tmp/test-usb-dma
           /tmp/test-usb-dma
@@ -139,4 +139,4 @@ jobs:
           gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Cinemood FEL Toolkit $tag" --prerelease \
-            --notes "HS double FIFO for Bulk and Mass Storage; DMA for eligible RAM disk reads. PIO for metadata, tails and FS. Safe eject unchanged; no SD access or writes. Physical MSC validation pending. / Двойной FIFO в HS для Bulk и Mass Storage; DMA для чтения RAM-диска. PIO для коротких ответов, остатков и FS. Извлечение без изменений; без доступа к SD и записи. MSC требует проверки на кубике."
+            --notes "Experimental DMA OUT in USB Bulk and RAM Mass Storage; optional writable volatile RAM disk, read-only by default. No SD access or writes. Test Bulk DMA OUT first; physical write validation pending. / Экспериментальный DMA OUT в USB Bulk и RAM Mass Storage; запись только в RAM, защита включена по умолчанию. Без доступа к SD. Сначала протестируйте Bulk DMA OUT; запись требует проверки на кубике."

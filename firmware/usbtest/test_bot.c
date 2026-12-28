@@ -28,7 +28,7 @@ static void marker(const bot_t*b,uint32_t start,const char*expected){
 static void run(unsigned shift){
  bot_t b;_Alignas(4) uint8_t storage[34];uint8_t *c=storage+shift;bot_init(&b);
  cbw(c,0x12,96,1,6);c[19]=96;assert(!bot_plan(&b,c,31));assert(b.actual==36&&b.wire==96&&!b.status&&!b.stall_in);
- assert(!memcmp(b.data+8,"Idea    Forge USB Disk  ",24));assert(!memcmp(b.data+32,"0504",4));assert(b.csw[8]==60&&b.csw[4]==0x42);
+ assert(!memcmp(b.data+8,"Idea    Forge USB Disk  ",24));assert(!memcmp(b.data+32,"0505",4));assert(b.csw[8]==60&&b.csw[4]==0x42);
  zeros(&b,36,60);
  cbw(c,0,0,0,6);assert(!bot_plan(&b,c,31));assert(!b.status&&!b.stall_in);
  cbw(c,0x25,8,1,10);assert(!bot_plan(&b,c,31));assert(!b.status&&b.actual==8&&b.wire==8&&be(b.data)==CFT_DISK_BLOCKS-1&&be(b.data+4)==512);
@@ -69,7 +69,51 @@ static void run(unsigned shift){
  zeros(&b,0,16u*512);marker(&b,16u*512,CFT_TEST_MARKER);
  zeros(&b,17u*512,(CFT_DISK_BLOCKS-18u)*512);marker(&b,(CFT_DISK_BLOCKS-1u)*512,CFT_LAST_MARKER);
 }
+static void writable(void){
+ uint8_t bytes[6*512];memset(bytes,0x7d,sizeof(bytes));
+ uint8_t *m=bytes+512;bot_t b;uint8_t c[31];
+ bot_init(&b);bot_medium_rw(&b,m,4);
+ cbw(c,0x1a,24,1,6);c[17]=0x3f;c[19]=24;
+ assert(!bot_plan(&b,c,31)&&!b.status&&!(b.data[2]&0x80)&&!(b.data[6]&4));
+ cbw(c,0x5a,28,1,10);c[17]=8;c[23]=28;
+ assert(!bot_plan(&b,c,31)&&!b.status&&!(b.data[3]&0x80)&&!(b.data[10]&4));
+ // Every supported write opcode targets exactly the checked range.
+ unsigned ops[]={0x0a,0x2a,0xaa,0x8a},sizes[]={6,10,12,16};
+ for(unsigned k=0;k<4;k++){
+  cbw(c,ops[k],512,0,sizes[k]);
+  if(k==0){c[18]=3;c[19]=1;}
+  if(k==1){putbe(c+17,3);c[23]=1;}
+  if(k==2){putbe(c+17,3);putbe(c+21,1);}
+  if(k==3){putbe(c+21,3);putbe(c+25,1);}
+  assert(!bot_plan(&b,c,31)&&!b.status&&!b.stall_out&&!b.stall_in&&b.write_blocks&&!b.read_blocks&&b.wire==512&&b.actual==512&&le(b.csw+8)==0);
+  assert(bot_write_payload(&b,0,512)==m+3*512&&bot_write_payload(&b,508,4)==m+4*512-4);
+  assert(!bot_payload(&b,0,512)&&!bot_write_payload(&b,1,512)&&!bot_write_payload(&b,513,0)&&!bot_write_payload(&b,0,513));
+  memset(bot_write_payload(&b,0,512),0x30+k,512);
+  read10(c,3,1,512,1);good_read(&b,c,512);assert(!b.write_blocks&&!bot_write_payload(&b,0,1)&&bot_byte(&b,511)==0x30+k);
+ }
+ // Malformed lengths, direction, LBA and unsupported commands cannot write.
+ for(unsigned k=0;k<6;k++){
+  unsigned h=k==0?256:k==1?1024:k==2?0:512;
+  cbw(c,0x2a,h,k==3,10);putbe(c+17,k==4?4:3);c[23]=k==5?2:1;
+  assert(!bot_plan(&b,c,31)&&b.status&&!b.write_blocks&&!bot_write_payload(&b,0,1)&&!b.actual&&!b.wire);
+ }
+ cbw(c,0x8a,512,0,16);putbe(c+17,1);putbe(c+25,1);
+ assert(!bot_plan(&b,c,31)&&b.status==1&&!bot_write_payload(&b,0,512));
+ cbw(c,0xaa,512,0,12);putbe(c+21,0xffffffff);
+ assert(!bot_plan(&b,c,31)&&b.status==1&&!bot_write_payload(&b,0,512));
+ cbw(c,0x2a,512,0,10);
+ assert(!bot_plan(&b,c,31)&&b.status==2&&!bot_write_payload(&b,0,512));
+ cbw(c,0x42,512,0,10);
+ assert(!bot_plan(&b,c,31)&&b.status==1&&b.key==5&&!bot_write_payload(&b,0,512));
+ cbw(c,0x35,0,0,10);assert(!bot_plan(&b,c,31)&&!b.status);
+ bot_medium(&b,m,4);cbw(c,0x2a,512,0,10);c[23]=1;
+ assert(!bot_plan(&b,c,31)&&b.key==7&&b.asc==0x27&&!bot_write_payload(&b,0,512));
+ for(unsigned i=0;i<512;i++){assert(bytes[i]==0x7d&&bytes[5*512+i]==0x7d);}
+ for(unsigned i=0;i<3*512;i++)assert(m[i]==0x7d);
+ puts("RW BOT: all write opcodes, read-back, WP flags, length/range/overflow rejection and canaries passed");
+}
 int main(void){
  for(unsigned shift=0;shift<4;shift++)run(shift);
+ writable();
  puts("Synthetic disk BOT tests passed at offsets 0,1,2,3 (capacity, reads, data, write protection)");
 }

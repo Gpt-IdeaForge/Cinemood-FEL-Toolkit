@@ -5,17 +5,21 @@ func TestUSBTestTerminalOnly(t *testing.T){
  serial:="C4T0123456789ABCDEF";image:=make([]byte,usbTestSize);copy(image,code);binary.LittleEndian.PutUint32(image[0x3000:],0x374d4152);binary.LittleEndian.PutUint32(image[0x3004:],262144);binary.LittleEndian.PutUint32(image[0x3008:],1);copy(image[0x300c:],serial);binary.LittleEndian.PutUint32(image[0x3020:],0x88888888);binary.LittleEndian.PutUint32(image[0x3024:],1)
  v:=Version{SoC:A33,Protocol:1,Scratchpad:0x7e00}
  m:=&mock{input:bytes.NewReader(bytes.Join([][]byte{readReply(old),writeReply(),readReply(image)},nil))}
- sent,e:=LaunchUSBTest(m,v,code,serial,true,128,true)
+ sent,e:=LaunchUSBTest(m,v,code,serial,true,128,true,false)
  if !sent||e==nil{t.Fatalf("expected terminal dispatch then lost ack: %v %v",sent,e)}
  if !bytes.HasSuffix(m.output.Bytes(),reqBytes(0x102,0x2000,0)){t.Fatal("extra command after terminal dispatch")}
  pioImage:=append([]byte(nil),image...);binary.LittleEndian.PutUint32(pioImage[0x3024:],0)
  m=&mock{input:bytes.NewReader(bytes.Join([][]byte{readReply(old),writeReply(),readReply(pioImage)},nil))}
- if sent,e=LaunchUSBTest(m,v,code,serial,true,128,false);!sent||e==nil{t.Fatalf("PIO dispatch failed: %v %v",sent,e)}
+ if sent,e=LaunchUSBTest(m,v,code,serial,true,128,false,false);!sent||e==nil{t.Fatalf("PIO dispatch failed: %v %v",sent,e)}
+ rwImage:=append([]byte(nil),image...);binary.LittleEndian.PutUint32(rwImage[0x3024:],3)
+ m=&mock{input:bytes.NewReader(bytes.Join([][]byte{readReply(old),writeReply(),readReply(rwImage)},nil))}
+ if sent,e=LaunchUSBTest(m,v,code,serial,true,128,true,true);!sent||e==nil{t.Fatalf("RW dispatch failed: %v %v",sent,e)}
  m=&mock{input:bytes.NewReader(nil)}
- if _,e=LaunchUSBTest(m,Version{},code,serial,true,128,true);e==nil||m.output.Len()!=0{t.Fatal("wrong SoC accepted")}
+ if _,e=LaunchUSBTest(m,v,code,serial,true,128,false,true);e==nil||m.output.Len()!=0{t.Fatal("RW without DMA accepted")}
+ if _,e=LaunchUSBTest(m,Version{},code,serial,true,128,true,false);e==nil||m.output.Len()!=0{t.Fatal("wrong SoC accepted")}
  bad:=append([]byte(nil),image...);bad[0]^=1
  m=&mock{input:bytes.NewReader(bytes.Join([][]byte{readReply(old),writeReply(),readReply(bad),writeReply(),readReply(old)},nil))}
- if sent,e=LaunchUSBTest(m,v,code,serial,true,128,true);sent||e==nil||bytes.Contains(m.output.Bytes(),reqBytes(0x102,0x2000,0)){t.Fatal("corrupt image dispatched")}
+ if sent,e=LaunchUSBTest(m,v,code,serial,true,128,true,false);sent||e==nil||bytes.Contains(m.output.Bytes(),reqBytes(0x102,0x2000,0)){t.Fatal("corrupt image dispatched")}
 }
 
 func TestRAMSizeProfiles(t *testing.T){

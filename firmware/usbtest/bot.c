@@ -13,13 +13,25 @@ static void copy(uint8_t*p,const char*s,unsigned n){while(n--)*p++=(uint8_t)*s++
 static unsigned min(unsigned a,unsigned b){return a<b?a:b;}
 static void fail(bot_t*b,uint8_t key,uint8_t asc){b->status=1;b->key=key;b->asc=asc;}
 void bot_init(bot_t*b){zero((uint8_t*)b,sizeof(*b));b->blocks=CFT_DISK_BLOCKS;}
-void bot_medium(bot_t*b,const uint8_t*m,uint32_t blocks){b->medium=m;b->blocks=blocks;}
+void bot_medium(bot_t*b,const uint8_t*m,uint32_t blocks){b->medium=m;b->writable=0;b->blocks=blocks;}
+void bot_medium_rw(bot_t*b,uint8_t*m,uint32_t blocks){bot_medium(b,m,blocks);b->writable=m;}
+uint8_t *bot_write_payload(const bot_t*b,uint32_t off,uint32_t n){
+ if(!b->writable||!b->write_blocks||off>b->actual||n>b->actual-off)return 0;
+ return b->writable+b->read_lba*512u+off;
+}
 const uint8_t *bot_payload(const bot_t*b,uint32_t off,uint32_t n){if(!b->medium||!b->read_blocks||off>b->actual||n>b->actual-off)return 0;return b->medium+b->read_lba*512u+off;}
 static uint32_t plan_read(bot_t*b,uint32_t high,uint32_t lba,uint32_t blocks){
  if(!blocks)return 0;
  // Check before multiplying, never wrap the LBA or expose physical memory.
  if(high||lba>=b->blocks||blocks>b->blocks-lba){fail(b,5,0x21);return 0;}
  b->read_lba=lba;b->read_blocks=1;
+ return blocks*CFT_DISK_BLOCK_SIZE;
+}
+static uint32_t plan_write(bot_t*b,uint32_t high,uint32_t lba,uint32_t blocks){
+ if(!b->writable){fail(b,7,0x27);return 0;}
+ if(!blocks){if(b->host){b->status=2;b->reset_after=1;}return 0;}
+ if(high||lba>=b->blocks||blocks>b->blocks-lba){fail(b,5,0x21);return 0;}
+ b->read_lba=lba;b->write_blocks=1;
  return blocks*CFT_DISK_BLOCK_SIZE;
 }
 uint8_t bot_byte(const bot_t*b,uint32_t offset){
@@ -38,15 +50,15 @@ static unsigned mode_sense(bot_t*b,const uint8_t*c,unsigned ten){
  uint8_t*p=b->data;
  unsigned h=ten?8:4,size=h,page=c[17]&63;
  if(c[18]!=0||(page!=0&&page!=8&&page!=0x3f)){fail(b,5,0x24);return 0;}
- // No block descriptors. Read-only and caching disabled (WCE=0).
+ // No block descriptors. WP follows the session; caching disabled (WCE=0).
  if(page==8||page==0x3f){p[h]=8;p[h+1]=0x12;size+=20;}
- if(ten){p[1]=(uint8_t)(size-2);p[3]=0x80;return min(size,be16(c+22));}
- p[0]=(uint8_t)(size-1);p[2]=0x80;return min(size,c[19]);
+ if(ten){p[1]=(uint8_t)(size-2);p[3]=b->writable?0:0x80;return min(size,be16(c+22));}
+ p[0]=(uint8_t)(size-1);p[2]=b->writable?0:0x80;return min(size,c[19]);
 }
 int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
  if(n!=31||le(c)!=0x43425355u||c[12]&0x7f||c[13]!=0||c[14]<1||c[14]>16)return -1;
  unsigned op=c[15],size=0,alloc=0;uint8_t *p=b->data;
- b->host=le(c+8);b->in=(c[12]&0x80)!=0;b->status=b->stall_in=b->stall_out=b->reset_after=b->read_blocks=b->eject=0;b->wire=b->actual=b->read_lba=0;zero(p,sizeof(b->data));
+ b->host=le(c+8);b->in=(c[12]&0x80)!=0;b->status=b->stall_in=b->stall_out=b->reset_after=b->read_blocks=b->write_blocks=b->eject=0;b->wire=b->actual=b->read_lba=0;zero(p,sizeof(b->data));
  unsigned required=(op>>5)==0?6:(op>>5)==1||(op>>5)==2?10:(op>>5)==4?16:(op>>5)==5?12:1;
  if(c[14]<required){fail(b,5,0x24);}
  else switch(op){
@@ -55,7 +67,7 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
    if(c[17]==0){p[1]=0;p[3]=1;p[4]=0;size=5;}
    else {fail(b,5,0x24);break;}
   }else if(c[17]!=0){fail(b,5,0x24);break;}
-  else{p[1]=0x80;p[2]=4;p[3]=2;p[4]=31;copy(p+8,CFT_SCSI_VENDOR,8);copy(p+16,CFT_SCSI_PRODUCT,16);copy(p+32,"0504",4);size=36;}
+  else{p[1]=0x80;p[2]=4;p[3]=2;p[4]=31;copy(p+8,CFT_SCSI_VENDOR,8);copy(p+16,CFT_SCSI_PRODUCT,16);copy(p+32,"0505",4);size=36;}
   size=min(size,alloc);break;
  case 0x03: /* REQUEST SENSE (fixed format) */
   p[0]=0x70;p[2]=b->key;p[7]=10;p[12]=b->asc;size=min(18,c[19]);b->key=b->asc=0;break;
@@ -93,14 +105,21 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
   if(c[16]&6){fail(b,5,0x24);break;}
   (void)plan_read(b,op==0x8f?be(c+17):0,be(c+(op==0x8f?21:17)),op==0x8f?be(c+25):be16(c+22));
   b->read_blocks=0;break;
- case 0x0a:case 0x2a:case 0xaa:case 0x8a:case 0x15:case 0x55:case 0x04:
- case 0x41:case 0x93:case 0x42:
-  fail(b,7,0x27);break; // DATA PROTECT / WRITE PROTECTED; no OUT backend
+ case 0x0a:
+  size=plan_write(b,0,((uint32_t)(c[16]&31)<<16)|((uint32_t)c[17]<<8)|c[18],c[19]?c[19]:256u);break;
+ case 0x2a:size=plan_write(b,0,be(c+17),be16(c+22));break;
+ case 0xaa:size=plan_write(b,0,be(c+17),be(c+21));break;
+ case 0x8a:size=plan_write(b,be(c+17),be(c+21),be(c+25));break;
+ case 0x15:case 0x55:case 0x04:case 0x41:case 0x93:case 0x42:
+  if(b->writable)fail(b,5,0x20);else fail(b,7,0x27);break; // unsupported mutation, never touch medium
  default:fail(b,5,0x20);break;
  }
- // BOT phase handling: host OUT data is never accepted. For block data,
- // send exactly the useful bytes; only metadata may be padded as before.
- if(size){
+ // Accept writes ONLY with an exact direction/length match. A malformed
+ // CBW must never receive a writable pointer or modify memory.
+ if(b->write_blocks){
+  if(b->in||b->host!=size){b->write_blocks=0;b->status=2;b->reset_after=1;}
+  else{b->actual=size;b->wire=size;}
+ }else if(size){
   if(!b->host||!b->in){b->status=2;b->reset_after=1;}
   else{
    b->actual=min(size,b->host);b->wire=b->actual;
@@ -109,7 +128,7 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
   }
  }
  if(b->in&&b->wire<b->host)b->stall_in=1;
- if(!b->in&&b->host)b->stall_out=1;
+ if(!b->in&&b->host&&!b->write_blocks)b->stall_out=1;
  put(b->csw,0x53425355u);put(b->csw+4,le(c+4));put(b->csw+8,b->host-b->actual);b->csw[12]=b->status;
  return 0;
 }

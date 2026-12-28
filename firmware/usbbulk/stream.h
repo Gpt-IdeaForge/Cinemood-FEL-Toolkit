@@ -11,6 +11,6 @@ static inline uint32_t stream_word(unsigned i){
  x^=x>>16; x*=0x85ebca6bu; x^=x>>13;return x;
 }
 static inline unsigned stream_mode_ok(unsigned mode,unsigned mib,unsigned packet){
- return mode<=2&&mib&&mib<=CFT_MAX_MIB&&(packet==64||packet==512)&&(mode!=1||packet==512);
+ return mode<=3&&mib&&mib<=CFT_MAX_MIB&&(packet==64||packet==512)&&((mode!=1&&mode!=3)||packet==512);
 }
 #endif

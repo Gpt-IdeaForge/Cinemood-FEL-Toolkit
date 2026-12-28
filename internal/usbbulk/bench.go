@@ -30,7 +30,7 @@ func pattern(n int)[]byte{
 }
 type Run struct{ Mode,BlockKiB,MiB int; Seconds float64; Status Status }
 func(r Run) String()string{
- name:=[]string{"PIO IN","DMA IN","PIO OUT+verify"}[r.Mode]
+ name:=[]string{"PIO IN","DMA IN","PIO OUT+verify","DMA OUT+verify"}[r.Mode]
  b:=float64(r.MiB)*1048576
  return fmt.Sprintf("%s | %d KiB | %d MiB | %.3f s | %.2f MB/s (%.2f MiB/s) | PIO %d B | DMA %d B / %d | IRQ/err %d | mismatches %d | native %.3f s",
  name,r.BlockKiB,r.MiB,r.Seconds,b/r.Seconds/1e6,b/r.Seconds/1048576,r.Status.PIO,r.Status.DMA,r.Status.Transactions,r.Status.Error,r.Status.Mismatches,float64(r.Status.Ticks)/24e6)
@@ -40,16 +40,17 @@ func writeAll(w io.Writer,b []byte)error{
 }
 func Benchmark(t Transport,mode,blockKiB,mib int)(Run,error){
  run:=Run{Mode:mode,BlockKiB:blockKiB,MiB:mib}
- if mode<0||mode>2||mib<1||mib>128||(blockKiB!=4&&blockKiB!=64&&blockKiB!=1024){return run,fmt.Errorf("invalid test parameters")}
+ if mode<0||mode>3||mib<1||mib>128||(blockKiB!=4&&blockKiB!=64&&blockKiB!=1024){return run,fmt.Errorf("invalid test parameters")}
  s,e:=ReadStatus(t);if e!=nil{return run,e}
- if s.Error!=0||(s.State!=0&&s.State!=4)||s.Packet!=uint32(t.PacketSize())||(mode==1&&s.Packet!=512){return run,fmt.Errorf("device not ready: %+v",s)}
+ if s.Error!=0||(s.State!=0&&s.State!=4)||s.Packet!=uint32(t.PacketSize())||((mode==1||mode==3)&&s.Packet!=512){return run,fmt.Errorf("device not ready: %+v",s)}
  n:=blockKiB*1024;total:=mib*1048576;expected:=pattern(max(n,Buffer));buf:=make([]byte,n)
+ if mode==3{expected=make([]byte,total);for i:=0;i<total;i+=4{binary.LittleEndian.PutUint32(expected[i:],word(uint32(i/4)))}}
  if e=t.BulkControl(0x40,0xb0,uint16(mib),uint16(mode),nil);e!=nil{return run,e}
  start:=time.Now()
  for pos:=0;pos<total;pos+=n{
-  off:=pos%Buffer;if n>=Buffer{off=0}
+  off:=pos%Buffer;if n>=Buffer{off=0};if mode==3{off=pos}
   want:=expected[off:off+n]
-  if mode==2{if e=writeAll(t,want);e!=nil{return run,fmt.Errorf("OUT at %d: %w",pos,e)}}else{
+  if mode==2||mode==3{if e=writeAll(t,want);e!=nil{return run,fmt.Errorf("OUT at %d: %w",pos,e)}}else{
    if _,e=io.ReadFull(t,buf);e!=nil{return run,fmt.Errorf("IN at %d: %w",pos,e)}
    if !bytes.Equal(buf,want){return run,fmt.Errorf("IN data mismatch at request offset %d",pos)}
   }
@@ -62,7 +63,7 @@ func Benchmark(t Transport,mode,blockKiB,mib int)(Run,error){
   if s.State==4||s.Error!=0{break};time.Sleep(10*time.Millisecond)
  }
  if s.State!=4||s.Error!=0||s.Mode!=uint32(mode)||s.Offset!=uint32(total)||s.Total!=uint32(total)||s.Mismatches!=0||s.PIO+s.DMA!=uint32(total){return run,fmt.Errorf("native counter/integrity mismatch: %+v",s)}
- if (mode==1&&(s.PIO!=0||s.DMA!=uint32(total)||s.Transactions!=uint32(total/Buffer)))||
- (mode!=1&&(s.DMA!=0||s.Transactions!=0||s.PIO!=uint32(total))){return run,fmt.Errorf("unexpected transfer path: %+v",s)}
+ if ((mode==1||mode==3)&&(s.PIO!=0||s.DMA!=uint32(total)||s.Transactions!=uint32(total/Buffer)))||
+ (mode!=1&&mode!=3&&(s.DMA!=0||s.Transactions!=0||s.PIO!=uint32(total))){return run,fmt.Errorf("unexpected transfer path: %+v",s)}
  return run,nil
 }

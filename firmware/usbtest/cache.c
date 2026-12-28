@@ -47,3 +47,32 @@ int cache_enable(uint32_t blocks){
 /* Immutable medium: publish all dirty cache lines to DRAM once, before
  * arming the noncoherent USB DMA engine. No later CPU stores target disk. */
 void cache_publish_ramdisk(void){cache(1);dsb();}
+
+/* After RAM initialization, RW media is identity-mapped Normal NC, XN.
+ * Clean/invalidate before changing attributes; break-before-make, then
+ * invalidate TLB again. No access to disk between the two transitions.
+ * SRAM and MMIO mappings are untouched, so the verified IN path is unchanged. */
+int cache_ramdisk_nc(uint32_t blocks){
+ if(!ramdisk_size_ok(blocks))return 0;
+ uint32_t begin=RAM_BASE>>20,end=begin+(blocks>>11);
+ for(unsigned i=begin;i<end;i++)if(M(L1+4*i)!=desc(i,end))return 0;
+ cache(1);dsb();
+ for(unsigned i=begin;i<end;i++)M(L1+4*i)=0;
+ sync();
+ for(unsigned i=begin;i<end;i++)M(L1+4*i)=(i<<20)|0x1412u;
+ sync();
+ for(unsigned i=begin;i<end;i++)if(M(L1+4*i)!=((i<<20)|0x1412u))return 0;
+ return 1;
+}
+/* Bulk benchmark receive buffer only: aligned complete cache lines.
+ * Clean+invalidate before RX; invalidate (never clean) after RX stops. */
+void cache_rx_range(uint32_t address,uint32_t length,int prepare){
+ uint32_t c;__asm__ volatile("mrc p15,0,%0,c0,c0,1":"=r"(c));
+ uint32_t line=4u<<((c>>16)&15u);
+ dsb();
+ for(uint32_t a=address;a<address+length;a+=line){
+  if(prepare)__asm__ volatile("mcr p15,0,%0,c7,c14,1"::"r"(a):"memory");
+  else __asm__ volatile("mcr p15,0,%0,c7,c6,1"::"r"(a):"memory");
+ }
+ dsb();
+}
