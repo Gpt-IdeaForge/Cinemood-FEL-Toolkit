@@ -1,9 +1,10 @@
-/* 0.5.2: volatile read-only RAM disk, USB 2.0 HS/FS. No SD access. */
+/* 0.5.4: volatile read-only RAM disk, USB HS double FIFO + DMA / FS PIO. No SD access. */
 #include "bot.h"
 #include "keyhold.h"
 #include "ramdisk.h"
 #include "cache.h"
 #include "dma_plan.h"
+#include "fifo_layout.h"
 #include <stddef.h>
 #define BASE 0x01c19000u
 #define R8(o) (*(volatile uint8_t *)(uintptr_t)(BASE+(o)))
@@ -25,7 +26,7 @@ static unsigned configured,addr,halt_in,halt_out,need_reset;
 static unsigned state,offset,mps=64,ejected;
 static uint32_t disk_blocks,detach_at,stop_at;
 static unsigned detach_pending,deconfig_pending,had_config,stop_pending;
-static unsigned dma_on,dma_active;
+static unsigned dma_active;
 static uint32_t dma_bytes,dma_at;
 #define DMA_START 0x80000000u
 #define DMA_CH0 1u
@@ -35,7 +36,7 @@ static keyhold_t keyhold;
 static uint32_t old_key_ctrl,old_key_intc;
 static unsigned keys_enabled;
 enum {WAIT_CBW,DATA_IN,WAIT_CLEAR,CSW,CSW_SENT,RESET_REQUIRED,DMA_IN,DMA_DRAIN};
-static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,2,5,1,2,3,1};
+static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,4,5,1,2,3,1};
 static const uint8_t qualifier[]={10,6,0,2,0,0,0,64,1,0};
 static const uint8_t cfg[]={9,2,32,0,1,1,0,0x80,250,9,4,0,0,2,8,6,0x50,0,7,5,0x81,2,64,0,0,7,5,0x02,2,64,0,0};
 static void barrier(void){__asm__ volatile("dsb sy":::"memory");}
@@ -108,16 +109,22 @@ static void reset_bot(void){bot_init(&bot);bot_medium(&bot,(const uint8_t*)RAM_B
 static void endpoints(void){
  dma_abort();
  mps=(R8(POWER)&0x10)?512:64;
- sel(1);R16(TXMAX)=(uint16_t)mps;R8(TXSIZE)=mps==512?6:3;R16(TXADDR)=64;
+ sel(1);R16(TXMAX)=(uint16_t)mps;R8(TXSIZE)=(uint8_t)cft_fifo_size(mps);R16(TXADDR)=CFT_TX_FIFO_ADDR;
  R16(TXCSR)=TXMODE|0x48;R16(TXCSR)=TXMODE|0x48;R16(TXCSR)=TXMODE;
- sel(2);R16(RXMAX)=(uint16_t)mps;R8(RXSIZE)=mps==512?6:3;R16(RXADDR)=128;
+ sel(2);R16(RXMAX)=(uint16_t)mps;R8(RXSIZE)=(uint8_t)cft_fifo_size(mps);R16(RXADDR)=(uint16_t)cft_rx_fifo_addr(mps);
  R16(RXCSR)=0x90;R16(RXCSR)=0x90;R16(RXCSR)=0;
+ // Validate the HS double-bank layout before accepting traffic.
+ if(mps==512){
+  unsigned ok=R8(RXSIZE)==cft_fifo_size(mps)&&R16(RXADDR)==cft_rx_fifo_addr(mps);
+  sel(1);ok=ok&&R8(TXSIZE)==cft_fifo_size(mps)&&R16(TXADDR)==CFT_TX_FIFO_ADDR;
+  if(!ok){R8(POWER)=0;barrier();if(request_fel())return_fel();for(;;){}}
+ }
  halt_in=halt_out=need_reset=0;state=WAIT_CBW;offset=0;stop_pending=0;reset_bot();sel(0);
 }
 static void halt(unsigned ep,unsigned on){
  sel(ep);
- if(ep==1){halt_in=on;R16(TXCSR)=TXMODE|(on?0x10:0x48);}
- else {halt_out=on;R16(RXCSR)=on?0x20:0x90;}
+ if(ep==1){halt_in=on;R16(TXCSR)=TXMODE|(on?0x10:0x48);if(!on)R16(TXCSR)=TXMODE|0x48;}
+ else {halt_out=on;R16(RXCSR)=on?0x20:0x90;if(!on)R16(RXCSR)=0x90;}
  sel(0);
 }
 static void bad(void){dma_abort();need_reset=1;state=RESET_REQUIRED;halt(1,1);halt(2,1);}
@@ -165,8 +172,8 @@ static void setup(const uint8_t*p){
  else if(t==0x21&&r==0xff&&!v&&!i&&!n&&configured){
   /* BOT reset preserves halt and data toggles; CLEAR_FEATURE clears toggle. */
   dma_abort();need_reset=0;state=WAIT_CBW;offset=0;stop_pending=0;reset_bot();
-  sel(1);R16(TXCSR)=TXMODE|8|(halt_in?0x10:0);
-  sel(2);R16(RXCSR)=0x10|(halt_out?0x20:0);
+  sel(1);R16(TXCSR)=TXMODE|8|(halt_in?0x10:0);R16(TXCSR)=TXMODE|8|(halt_in?0x10:0);
+  sel(2);R16(RXCSR)=0x10|(halt_out?0x20:0);R16(RXCSR)=0x10|(halt_out?0x20:0);
   ack();return;
  }
  stall(); // Unsupported requests
@@ -219,7 +226,7 @@ static void poll_bot(void){
  sel(1);if(R16(TXCSR)&1)return; // NAK/pending, keep serving endpoint zero
  if(state==DATA_IN){
   if(offset<bot.wire){
-   if(dma_on&&mps==512){
+   if(mps==512){
     const uint8_t*p=bot_payload(&bot,offset,bot.wire-offset);
     uint32_t len=p?dma_chunk((uint32_t)(uintptr_t)p,bot.wire-offset,disk_blocks,mps):0;
     if(len){if(R16(TXCSR)&3u)return;if(!dma_begin(p,len))bad();return;}
@@ -232,11 +239,12 @@ static void poll_bot(void){
    }else for(unsigned k=0;k<n;k++)R8(4)=bot_byte(&bot,offset+k);
    offset+=n;barrier();R16(TXCSR)=TXMODE|1;return;
   }
+  if(R16(TXCSR)&3u)return; // both data banks drained before CSW or stall
   if(bot.stall_in){state=WAIT_CLEAR;halt(1,1);return;}
   state=CSW;
  }
- if(state==CSW){put(1,bot.csw,13);barrier();R16(TXCSR)=TXMODE|1;state=CSW_SENT;if(bot.eject&&bot.status==0){stop_pending=1;stop_at=timer32();}return;}
- if(state==CSW_SENT){if(bot.eject&&bot.status==0)ejected=1;if(bot.reset_after){need_reset=1;state=RESET_REQUIRED;}else state=WAIT_CBW;}
+ if(state==CSW){if(R16(TXCSR)&3u)return;put(1,bot.csw,13);barrier();R16(TXCSR)=TXMODE|1;state=CSW_SENT;if(bot.eject&&bot.status==0){stop_pending=1;stop_at=timer32();}return;}
+ if(state==CSW_SENT){if(R16(TXCSR)&3u)return;if(bot.eject&&bot.status==0)ejected=1;if(bot.reset_after){need_reset=1;state=RESET_REQUIRED;}else state=WAIT_CBW;}
 }
 /* Only these five KEYADC flags are W1C. IRQ delivery remains masked by
  * startup code; the USB loop polls the fresh data-ready and release flags. */
@@ -314,17 +322,15 @@ static unsigned host_detached(void){
  return detach_pending&&(uint32_t)(timer32()-detach_at)>=12000000u;
 }
 void usb_main(void){
- disk_blocks=MMIO32(RAM_CONFIG+4);dma_on=MMIO32(RAM_CONFIG+36);
- if(dma_on>1||MMIO32(RAM_CONFIG)!=RAM_MAGIC||!ramdisk_size_ok(disk_blocks)||MMIO32(RAM_CONFIG+8)>1||!MMIO32(RAM_CONFIG+32)||!cache_enable(disk_blocks)){
+ disk_blocks=MMIO32(RAM_CONFIG+4);
+ if(MMIO32(RAM_CONFIG+36)!=1||MMIO32(RAM_CONFIG)!=RAM_MAGIC||!ramdisk_size_ok(disk_blocks)||MMIO32(RAM_CONFIG+8)>1||!MMIO32(RAM_CONFIG+32)||!cache_enable(disk_blocks)){
   if(request_fel())return_fel();for(;;){}
  }
  // Re-use the verified, powered BootROM PHY. No shared register writes.
  R8(POWER)=0;barrier();
  if(!ramdisk_init((uint8_t*)RAM_BASE,disk_blocks,MMIO32(RAM_CONFIG+8),MMIO32(RAM_CONFIG+32))){if(request_fel())return_fel();for(;;){}}
- if(dma_on){
-  cache_publish_ramdisk();
-  if(!dma_init()){if(request_fel())return_fel();for(;;){}}
- }else R8(VEND)=0;
+ cache_publish_ramdisk();
+ if(!dma_init()){if(request_fel())return_fel();for(;;){}}
  disconnect_delay();
  R16(TXIE)=1;R16(RXIE)=0;R8(IE)=0x27;
  R8(IRQ)=0xff;R16(TXIRQ)=0xffff;R16(RXIRQ)=0xffff;

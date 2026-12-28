@@ -3,6 +3,7 @@
 #include "../usbtest/ramdisk.h"
 #include "../usbtest/cache.h"
 #include "stream.h"
+#include "../usbtest/fifo_layout.h"
 #include "osdesc.h"
 #include <stddef.h>
 #define BASE 0x01c19000u
@@ -165,16 +166,16 @@ static unsigned vbus_lost(void){
  started=now;pending=1;return 0;
 }
 /* Private test VID/PID 1209:0002, never use in distributed hardware. */
-static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,2,0,3,5,1,2,3,1};
+static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,2,0,4,5,1,2,3,1};
 static const uint8_t qualifier[]={10,6,0,2,0,0,0,64,1,0};
 static const uint8_t cfg[]={9,2,32,0,1,1,0,0x80,250,9,4,0,0,2,0xff,0x51,0x01,0,7,5,0x81,2,64,0,0,7,5,0x02,2,64,0,0};
 static void endpoints(void){
  dma_abort();mps=(R8(POWER)&0x10)?512:64;
- unsigned double_hs=dpb&&mps==512;
- sel(1);R16(TXMAX)=(uint16_t)mps;R8(TXSIZE)=(uint8_t)((mps==512?6:3)|(double_hs?0x10:0));R16(TXADDR)=64;
+ unsigned double_hs=mps==512;
+ sel(1);R16(TXMAX)=(uint16_t)mps;R8(TXSIZE)=(uint8_t)cft_fifo_size(mps);R16(TXADDR)=CFT_TX_FIFO_ADDR;
  R16(TXCSR)=TXMODE|0x48;R16(TXCSR)=TXMODE|0x48;R16(TXCSR)=TXMODE;
  // EP1 double: 512..1535, EP2 at 1536 (8-byte addressing).
- sel(2);R16(RXMAX)=(uint16_t)mps;R8(RXSIZE)=(uint8_t)((mps==512?6:3)|(double_hs?0x10:0));R16(RXADDR)=(uint16_t)(double_hs?192:128);
+ sel(2);R16(RXMAX)=(uint16_t)mps;R8(RXSIZE)=(uint8_t)cft_fifo_size(mps);R16(RXADDR)=(uint16_t)cft_rx_fifo_addr(mps);
  R16(RXCSR)=0x90;R16(RXCSR)=0x90;R16(RXCSR)=0;
  halt_in=halt_out=0;state=0;total=offset=pio_bytes=dma_done=dma_count=mismatches=elapsed=errcode=0;
  if(double_hs){sel(1);if(R8(TXSIZE)!=0x16||R16(TXADDR)!=64)errcode=4;
@@ -303,9 +304,9 @@ static void poll_stream(void){
  offset+=mps;pio_bytes+=mps;barrier();R16(TXCSR)=TXMODE|1;
 }
 void usb_main(void){
- dpb=MMIO32(RAM_CONFIG+8);
+ dpb=1;
  // FEL LaunchUSBTest format reused, fixed 128 MiB mapping, only 128 KiB written.
- if(dpb>1||MMIO32(RAM_CONFIG)!=RAM_MAGIC||MMIO32(RAM_CONFIG+4)!=RAM_MIN_BLOCKS||!cache_enable(RAM_MIN_BLOCKS)){
+ if(MMIO32(RAM_CONFIG+8)!=1||MMIO32(RAM_CONFIG)!=RAM_MAGIC||MMIO32(RAM_CONFIG+4)!=RAM_MIN_BLOCKS||!cache_enable(RAM_MIN_BLOCKS)){
   if(request_fel())return_fel();for(;;){}
  }
  R8(POWER)=0;barrier();

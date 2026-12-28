@@ -2,7 +2,7 @@ name: Windows build
 
 on:
   push:
-    branches: ['main', 'prepare/0.5.3']
+    branches: ['main']
   workflow_dispatch:
 
 permissions:
@@ -139,4 +139,4 @@ jobs:
           gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Cinemood FEL Toolkit $tag" --prerelease \
-            --notes "Experimental internal USB DMA for aligned HS RAM disk reads, selectable PIO fallback, PC-generated SHA-256 test-file expectations. Safe eject unchanged; no SD access or writes. Physical USB DMA validation pending. / Экспериментальный USB DMA для выровненного чтения RAM-диска в HS, выбор PIO и ожидаемые SHA-256 тестовых файлов. Извлечение без изменений; без доступа к SD и записи. DMA требует проверки на кубике."
+            --notes "HS double FIFO for Bulk and Mass Storage; DMA for eligible RAM disk reads. PIO for metadata, tails and FS. Safe eject unchanged; no SD access or writes. Physical MSC validation pending. / Двойной FIFO в HS для Bulk и Mass Storage; DMA для чтения RAM-диска. PIO для коротких ответов, остатков и FS. Извлечение без изменений; без доступа к SD и записи. MSC требует проверки на кубике."

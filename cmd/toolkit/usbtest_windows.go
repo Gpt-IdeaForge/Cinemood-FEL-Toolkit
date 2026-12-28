@@ -19,14 +19,12 @@ var(
  usbTestEvents=make(chan usbTestEvent,1)
  usbTestLines []string
  usbFill=true
- usbDMA=true
  usbMiB=128
  usbTestSeen bool
  usbSessionMiB int
- usbSessionDMA bool
 )
 func resetUSBTest(){
- usbTestActive=false;usbTestStarted=false;usbTestSession=false;usbTestSeen=false;usbSessionMiB=0;usbSessionDMA=false
+ usbTestActive=false;usbTestStarted=false;usbTestSession=false;usbTestSeen=false;usbSessionMiB=0
  usbTestSerial="";usbTestKey="";usbTestLastLine="";usbTestRendered="";usbTestLines=nil
  usbTestWait=time.Time{};usbMSCInactiveSince=time.Time{}
 }
@@ -47,18 +45,18 @@ func usbTestBody()string{
   if last.state=="ready"&&!dirty{return tr("FEL снова подтверждён. Можно снова подключить диск или вернуться назад.","FEL is verified again. Reconnect the disk or go back.")}
   return tr("Ожидаем USB Mass Storage или возврат в FEL. Если удержание «Вправо» не помогло, выключите кубик и снова войдите в FEL вручную.","Waiting for USB Mass Storage or FEL re-entry. If holding Right does not help, power off and enter FEL manually.")
  }
- return fmt.Sprintf(tr("RAM-диск %d МиБ. USB DMA — экспериментальный режим High Speed; без галочки используется PIO. Данные теряются при выходе. SD и запись пока недоступны.","%d MiB RAM disk. USB DMA is experimental High Speed mode; uncheck for PIO. Data is lost on exit. SD and writes are not yet available."),usbMiB)
+ return fmt.Sprintf(tr("RAM-диск %d МиБ. High Speed: двойной FIFO и DMA. В Full Speed — PIO. Данные теряются при выходе. SD и запись пока недоступны.","%d MiB RAM disk. High Speed: double FIFO and DMA. Full Speed uses PIO. Data is lost on exit. SD and writes are not yet available."),usbMiB)
 }
 func queueUSBTest(){
  if page!=5||dirty||last.state!="ready"||operationActive(){return}
- g,key,mib,dma:=generation,last.key,usbMiB,usbDMA
+ g,key,mib:=generation,last.key,usbMiB
  if !fel.RAMSizeOK(mib){return}
  ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(fmt.Sprintf(tr("Подключить RAM-диск %d МиБ только для чтения? Для CINEMOOD IVI A33 с 1 ГиБ DDR3L. FEL временно исчезнет; SD не используется.","Connect a %d MiB read-only RAM disk? For CINEMOOD IVI A33 with 1 GiB DDR3L. FEL will temporarily disappear; SD is not used."),mib)))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
  if ans!=6||generation!=g||dirty||last.state!="ready"||last.key!=key{return}
  serial,e:=usbtest.Serial();if e!=nil{usbTestLine(e.Error());render();return}
  resetUSBTest();usbTestSerial=serial;usbTestKey=key;usbTestGeneration=g
- usbTestActive=true;usbSessionMiB=mib;usbSessionDMA=dma
- mode:="PIO";if dma{mode="DMA requested (HS bulk reads >= 4 KiB; FS/tail PIO)"}
+ usbTestActive=true;usbSessionMiB=mib
+ mode:="HS double FIFO + DMA (reads >= 4 KiB; FS/tail PIO)"
  usbTestLine(fmt.Sprintf("USB 2.0 HS-capable / %s / RAM disk RO / %d x 512 / %s",mode,mib*2048,serial))
  render();maybeStartUSBTest()
 }
@@ -67,13 +65,13 @@ func maybeStartUSBTest(){
  if dirty||page!=5||generation!=usbTestGeneration||last.state!="ready"||last.key!=usbTestKey{
   usbTestActive=false;usbTestLine("Cancelled: connection changed");render();return
  }
- usbTestStarted=true;key,serial,fill,mib,dma:=usbTestKey,usbTestSerial,usbFill,usbSessionMiB,usbSessionDMA
+ usbTestStarted=true;key,serial,fill,mib:=usbTestKey,usbTestSerial,usbFill,usbSessionMiB
  go func(){
-  ev:=runUSBTest(key,serial,fill,mib,dma)
+  ev:=runUSBTest(key,serial,fill,mib)
   usbTestEvents<-ev
  }()
 }
-func runUSBTest(key,serial string,fill bool,mib int,dma bool)(out usbTestEvent){
+func runUSBTest(key,serial string,fill bool,mib int)(out usbTestEvent){
  defer func(){out.at=time.Now()}()
  if fill{var e error;out.benchHash,out.largeHash,e=fel.RAMTestHashes(serial,mib);if e!=nil{out.err=e;return}}
  code,e:=usbtest.Payload();if e!=nil{out.err=e;return}
@@ -96,7 +94,7 @@ func runUSBTest(key,serial string,fill bool,mib int,dma bool)(out usbTestEvent){
  init,e:=usbtest.DRAMInit();if e!=nil{out.err=e;return}
  out.dram,e=fel.PrepareDRAM(t,v,init,mib);if e!=nil{out.err=e;return}
  if e=t.SetTimeout(3000);e!=nil{out.err=e;return}
- out.sent,out.err=fel.LaunchUSBTest(t,v,code,serial,fill,mib,dma)
+ out.sent,out.err=fel.LaunchUSBTest(t,v,code,serial,fill,mib,true)
  return
 }
 func handleUSBTest(){
@@ -122,14 +120,13 @@ func handleUSBTest(){
 }
 func renderUSBTest(){
  visible("usbtestlog",page==5)
- for _,n:=range []string{"ramradio","sdradio","ramsize","ramfill","ramro","ramlabel","ramdma"}{visible(n,page==5)}
+ for _,n:=range []string{"ramradio","sdradio","ramsize","ramfill","ramro","ramlabel"}{visible(n,page==5)}
  if page==5{
   text("ramradio",tr("RAM-диск","RAM disk"));text("sdradio",tr("SD-карта (позже)","SD card (later)"))
   text("ramlabel",tr("Размер:","Size:"));text("ramfill",tr("Заполнить RAM-диск данными","Populate RAM disk with data"));text("ramro",tr("Только чтение","Read-only"))
   enabled("ramradio",false);enabled("sdradio",false);enabled("ramsize",last.state=="ready"&&!dirty&&!operationActive());enabled("ramro",false)
   enabled("ramfill",last.state=="ready"&&!dirty&&!operationActive())
-  text("ramdma","USB DMA");enabled("ramdma",last.state=="ready"&&!dirty&&!operationActive())
-  send.Call(controls["ramfill"],0xf1,boolCheck(usbFill),0);send.Call(controls["ramdma"],0xf1,boolCheck(usbDMA),0)
+  send.Call(controls["ramfill"],0xf1,boolCheck(usbFill),0)
  }
  if page==5{
   log:=strings.Join(usbTestLines,"\r\n")

@@ -139,11 +139,10 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   put("ramradio",m,y,u(140),u(24));put("sdradio",m+u(150),y,u(190),u(24))
   put("ramlabel",m+u(350),y+u(3),u(58),u(20));put("ramsize",m+u(410),y,u(105),u(24))
   y+=u(28)
-  put("ramro",m,y,u(140),u(24));put("ramfill",m+u(150),y,u(275),u(24));put("ramdma",m+u(435),y,content-u(435),u(24))
+  put("ramro",m,y,u(140),u(24));put("ramfill",m+u(150),y,u(275),u(24))
   y+=u(28)+u(5)
   put("runusbtest",m,y,min(content,u(218)),u(32));y+=u(32)+u(12)
  }else if s.tool==6{
-  put("bulkdouble",m,y,content,u(24));y+=u(28)+u(5)
   bw:=(content-gap)/2;put("runbulk",m,y,bw,u(32));put("bulkexit",m+bw+gap,y,content-bw-gap,u(32));y+=u(32)+u(12)
  }else if s.tool==3||s.tool==4{
   name:="monitor";if s.tool==4{name="runsd"};if s.tool==5{name="runusbtest"}

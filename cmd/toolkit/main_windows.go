@@ -20,7 +20,7 @@ var appVersion=buildinfo.Version
 var windowTitle="Cinemood FEL Toolkit v"+appVersion
 const (
  wmDestroy=2;wmClose=0x10;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorEdit=0x133;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
- idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118;idRAMDMA=119;idBulk=120;idRunBulk=121;idBulkDouble=122;idBulkExit=123
+ idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118;idBulk=120;idRunBulk=121;idBulkExit=123
 )
 var(
  user=syscall.NewLazyDLL("user32.dll")
@@ -153,14 +153,12 @@ func initUI(){
  button("runusbtest",idRunUSBTest,0,0,1,1)
  button("bulk",idBulk,0,0,1,1)
  button("runbulk",idRunBulk,0,0,1,1)
- add("bulkdouble","BUTTON",0x00010003,idBulkDouble,0,0,1,1,font)
  button("bulkexit",idBulkExit,0,0,1,1)
  add("bulklog","EDIT",0x00a10844,0,0,0,1,1,font)
  add("ramradio","BUTTON",0x00000004,0,0,0,1,1,font)
  add("sdradio","BUTTON",0x00000004,0,0,0,1,1,font)
  add("ramro","BUTTON",0x00000002,0,0,0,1,1,font)
  add("ramfill","BUTTON",0x00010003,idRAMFill,0,0,1,1,font)
- add("ramdma","BUTTON",0x00010003,idRAMDMA,0,0,1,1,font)
  label("ramlabel",0,0,1,1,font)
  add("ramsize","COMBOBOX",0x00210003,idRAMSize,0,0,1,100,font)
  for _,size:=range []string{"128 MiB","256 MiB","512 MiB"}{send.Call(controls["ramsize"],0x143,0,uintptr(unsafe.Pointer(w(size))))}
@@ -639,9 +637,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   case idBulk:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=6;bulkLines=nil;bulkRendered="";text("bulklog","");render()}
   case idRunBulk:queueBulk(false)
   case idBulkExit:queueBulk(true)
-  case idBulkDouble:if page==6&&!dirty&&last.state=="ready"&&!operationActive(){v,_,_:=send.Call(controls["bulkdouble"],0xf0,0,0);bulkDouble=v==1};render()
   case idRAMFill:usbFill=sendCheck();render()
-  case idRAMDMA:if page==5&&!dirty&&last.state=="ready"&&!operationActive(){v,_,_:=send.Call(controls["ramdma"],0xf0,0,0);usbDMA=v==1};render()
   case idRAMSize:if wp>>16==1{selectRAMSize()} // CBN_SELCHANGE
   case idPowerOff,idRestart:
    if page==2&&powerKind==""&&!dirty&&last.state=="ready"{

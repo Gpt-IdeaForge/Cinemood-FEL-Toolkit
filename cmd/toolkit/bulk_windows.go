@@ -13,7 +13,7 @@ import(
 )
 type bulkEvent struct{line string;done,sent bool;err error}
 var(
- bulkActive,bulkStarted,bulkDouble bool
+ bulkActive,bulkStarted bool
  bulkAction,bulkKey,bulkSerial,bulkRendered string
  bulkGeneration uint64
  bulkLines []string
@@ -50,22 +50,21 @@ func bulkBody()string{
   default:return tr("Измеряем передачу напрямую через WinUSB. Дождитесь окончания; данные проверяются.","Measuring direct WinUSB transfers. Wait for completion; data is verified.")}
  }
  switch last.state{
- case "ready":return tr("Прямой обмен USB, без диска и SCSI. Выберите FIFO, затем подключите тестовый интерфейс. После теста вернитесь в FEL и повторите с другим FIFO.","Direct USB without a disk or SCSI. Select FIFO and connect the test interface. Return to FEL after the test to compare the other FIFO.")
- case "bulk_ready":return tr("Запустите тест PIO и DMA IN, а также PIO OUT с проверкой данных. Для сравнения другого FIFO вернитесь в FEL. Удержание «Вправо» также возвращает в FEL.","Run PIO and DMA IN and verified PIO OUT. Return to FEL to compare the other FIFO. Holding Right also returns to FEL.")
+ case "ready":return tr("Прямой обмен USB, без диска и SCSI. В High Speed всегда используется двойной FIFO. Подключите тестовый интерфейс и запустите замеры.","Direct USB without a disk or SCSI. High Speed always uses double FIFO. Connect the test interface and run the measurements.")
+ case "bulk_ready":return tr("Запустите тест PIO и DMA IN, а также PIO OUT с проверкой данных. Удержание «Вправо» также возвращает в FEL.","Run PIO and DMA IN and verified PIO OUT. Holding Right also returns to FEL.")
  case "bulk_driver","bulk_wait":return bulkView(last).body
  default:return tr("Интерфейс не обнаружен. Переподключите кубик или войдите в FEL вручную.","Interface not detected. Reconnect or manually enter FEL.")
  }
 }
 func renderBulk(){
  on:=page==6
- for _,n:=range []string{"runbulk","bulkdouble","bulkexit","bulklog"}{visible(n,on)}
+ for _,n:=range []string{"runbulk","bulkexit","bulklog"}{visible(n,on)}
  visible("bulk",page==2);text("bulk","USB Bulk Benchmark")
  enabled("bulk",last.state=="ready"&&!dirty&&!operationActive())
  if !on{return}
- text("bulkdouble",tr("Двойной FIFO","Double FIFO"));send.Call(controls["bulkdouble"],0xf1,boolCheck(bulkDouble),0)
  ready:=last.state=="ready"&&!dirty&&!operationActive()
  live:=last.state=="bulk_ready"&&!dirty&&!operationActive()
- enabled("bulkdouble",ready);enabled("runbulk",ready||live);enabled("bulkexit",live)
+ enabled("runbulk",ready||live);enabled("bulkexit",live)
  label:=tr("Подключить USB Bulk","Connect USB Bulk")
  if last.state=="bulk_ready"{label=tr("Начать замеры","Start benchmark")}
  if bulkActive{label=tr("Выполняется…","Running…")}
@@ -83,7 +82,7 @@ func queueBulk(exit bool){
   ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Загрузить временный USB Bulk Benchmark для CINEMOOD IVI A33 с 1 ГиБ DDR3L? SD-карта не используется. FEL временно исчезнет.","Load temporary USB Bulk Benchmark for CINEMOOD IVI A33 with 1 GiB DDR3L? SD is not used. FEL will temporarily disappear.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
   if ans!=6||generation!=g||dirty||last.key!=key{return}
   serial,e:=usbtest.Serial();if e!=nil{bulkLine(e.Error());render();return};bulkSerial=serial
-  bulkLine(fmt.Sprintf("USB Bulk | double FIFO requested: %t | %s",bulkDouble,serial))
+  bulkLine(fmt.Sprintf("USB Bulk | HS double FIFO requested | %s",serial))
  }
  bulkAction=kind;bulkKey=key;bulkGeneration=g;bulkActive=true;bulkStarted=false;render();maybeStartBulk()
 }
@@ -92,15 +91,15 @@ func maybeStartBulk(){
  if dirty||page!=6||generation!=bulkGeneration||last.key!=bulkKey{
   bulkActive=false;bulkLine("Cancelled: connection changed");render();return
  }
- bulkStarted=true;kind,key,serial,double:=bulkAction,bulkKey,bulkSerial,bulkDouble
+ bulkStarted=true;kind,key,serial:=bulkAction,bulkKey,bulkSerial
  go func(){
   var sent bool;var e error
-  if kind=="launch"{sent,e=launchBulk(key,serial,double)}else{e=runBulk(key,kind=="exit")}
+  if kind=="launch"{sent,e=launchBulk(key,serial)}else{e=runBulk(key,kind=="exit")}
   bulkEvents<-bulkEvent{done:true,sent:sent,err:e}
  }()
 }
 func bulkReport(s string){bulkEvents<-bulkEvent{line:s}}
-func launchBulk(key,serial string,double bool)(bool,error){
+func launchBulk(key,serial string)(bool,error){
  code,e:=usbtest.BulkPayload();if e!=nil{return false,e}
  inv,e:=winusb.Scan();if e!=nil{return false,e}
  if len(inv.FEL)!=1||felKey(inv.FEL[0])!=key||len(inv.Bulk)!=0||len(inv.USBTest)!=0{return false,fmt.Errorf("FEL connection changed or another USB device is present")}
@@ -115,8 +114,8 @@ func launchBulk(key,serial string,double bool)(bool,error){
  init,e:=usbtest.DRAMInit();if e!=nil{return false,e}
  profile,e:=fel.PrepareDRAM(t,v,init,128);if e!=nil{return false,e};bulkReport(profile)
  if e=t.SetTimeout(3000);e!=nil{return false,e}
- // Reuse SRAM handoff format; fill flag is FIFO selection for this different payload.
- return fel.LaunchUSBTest(t,v,code,serial,double,128,true)
+ // Reuse SRAM handoff format; this payload requires the fixed double-FIFO flag.
+ return fel.LaunchUSBTest(t,v,code,serial,true,128,true)
 }
 func runBulk(key string,exit bool)error{
  inv,e:=winusb.Scan();if e!=nil{return e}
@@ -128,7 +127,7 @@ func runBulk(key string,exit bool)error{
  if (s.State!=0&&s.State!=4)||s.Error!=0{return fmt.Errorf("native status %+v; return to FEL before retry",s)}
  if s.Packet!=uint32(t.PacketSize()){return fmt.Errorf("packet size mismatch")}
  mib:=32;speed:="HS";fifo:="single"
- if s.Packet==64{mib=4;speed="FS"}else if s.Double==1{fifo="double"}
+ if s.Packet==64{mib=4;speed="FS"}else if s.Packet==512&&s.Double==1{fifo="double"}else{return fmt.Errorf("HS double FIFO not confirmed: %+v",s)}
  bulkReport(fmt.Sprintf("%s | packet %d | FIFO %s | %d MiB per pass | WinUSB QD=1 | full integrity verification",speed,s.Packet,fifo,mib))
  // DMA last: retain PIO results if the experimental engine stalls.
  for _,mode:=range []int{0,2,1}{
