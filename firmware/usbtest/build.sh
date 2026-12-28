@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
-arm-none-eabi-gcc -mcpu=cortex-a7 -marm -mfloat-abi=soft -mno-unaligned-access -Oz -flto -fno-inline-functions-called-once -ffreestanding -fno-builtin -fno-stack-protector \
+arm-none-eabi-gcc -mcpu=cortex-a7 -mthumb -mfloat-abi=soft -mno-unaligned-access -Oz -flto -fno-inline-functions-called-once -ffreestanding -fno-builtin -fno-stack-protector \
   -fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -nostdlib \
   -Wall -Wextra -Werror -Wno-misleading-indentation -Wl,--gc-sections,--build-id=none,-T,usb.ld \
   start.S device.c bot.c keyhold.c ramdisk.c cache.c -o "$out/usb.elf"
