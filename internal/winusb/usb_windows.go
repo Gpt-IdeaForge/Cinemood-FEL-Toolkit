@@ -4,6 +4,7 @@ package winusb
 import (
  "fmt"
  "io"
+ "runtime"
  "strings"
  "syscall"
  "unsafe"
@@ -36,6 +37,7 @@ var (
  setPolicy=usb.NewProc("WinUsb_SetPipePolicy")
  readPipe=usb.NewProc("WinUsb_ReadPipe")
  writePipe=usb.NewProc("WinUsb_WritePipe")
+ controlTransfer=usb.NewProc("WinUsb_ControlTransfer")
 )
 func w(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
 func strings16(b []uint16)[]string{
@@ -125,9 +127,9 @@ func Scan()(Inventory,error){
   // A registered interface GUID in the device registry can supplement the
   // interface enumeration, including alternate vendor WinUSB INF files.
   var guids []string
-  if kind=="fel"||kind=="adb"||strings.EqualFold(service,"WinUSB"){
+  if kind=="fel"||kind=="adb"||kind=="bulk"||strings.EqualFold(service,"WinUSB"){
    guids=registryGUIDs(h,&d)
-   if kind!="fel"&&!ev.adbInterface{
+   if kind!="fel"&&kind!="bulk"&&!ev.adbInterface{
     for _,g:=range guids{if strings.EqualFold(g,ADBGUID){ev.adbInterface=true;kind=classify(ev);break}}
    }
   }
@@ -138,7 +140,7 @@ func Scan()(Inventory,error){
    parts:=strings.Split(instance,"\\")
    if len(parts)>=2{dev.HardwareID=parts[0]+"\\"+parts[1]}
   }
-  switch kind{case "fel":result.FEL=append(result.FEL,dev);case "adb":result.ADB=append(result.ADB,dev);case "unknown":result.Unknown=append(result.Unknown,dev);case "usbtest":result.USBTest=append(result.USBTest,dev)}
+  switch kind{case "fel":result.FEL=append(result.FEL,dev);case "adb":result.ADB=append(result.ADB,dev);case "unknown":result.Unknown=append(result.Unknown,dev);case "usbtest":result.USBTest=append(result.USBTest,dev);case "bulk":result.Bulk=append(result.Bulk,dev)}
  }
  return result,nil
 }
@@ -166,7 +168,7 @@ func paths(d Device)([]string,error){
 }
 type interfaceDescriptor struct{ Length,Type,Number,Alternate,Endpoints,Class,Subclass,Protocol,Index byte }
 type pipeInfo struct{ Kind uint32; ID uint8; _ uint8; MaxPacket uint16; Interval uint8; _ [3]byte }
-type Transport struct{ file syscall.Handle; h uintptr; in,out byte }
+type Transport struct{ file syscall.Handle; h uintptr; in,out byte; descriptor interfaceDescriptor; inPacket,outPacket uint16 }
 func Open(d Device)(*Transport,error){return openDevice(d,false,false)}
 // OpenExclusive is used for operations that change SoC registers or SRAM.
 func OpenExclusive(d Device)(*Transport,error){return openDevice(d,false,true)}
@@ -193,6 +195,7 @@ func openPath(path string,adb,exclusive bool)(*Transport,error){
  var d interfaceDescriptor
  r,_,e=queryInterface.Call(t.h,0,uintptr(unsafe.Pointer(&d)))
  if r==0{t.Close();return nil,fmt.Errorf("WinUsb_QueryInterfaceSettings: %w",e)}
+ t.descriptor=d
  if adb&&(d.Class!=0xff||d.Subclass!=0x42||d.Protocol!=1){t.Close();return nil,fmt.Errorf("USB interface is not ADB (FF/42/01)")}
  for i:=byte(0);i<d.Endpoints;i++{
   var p pipeInfo
@@ -200,9 +203,9 @@ func openPath(path string,adb,exclusive bool)(*Transport,error){
   if r==0{t.Close();return nil,fmt.Errorf("WinUsb_QueryPipe: %w",e)}
   if p.Kind==2{
    if p.ID&0x80!=0{
-    if t.in!=0{t.Close();return nil,fmt.Errorf("multiple bulk IN endpoints")};t.in=p.ID
+    if t.in!=0{t.Close();return nil,fmt.Errorf("multiple bulk IN endpoints")};t.in=p.ID;t.inPacket=p.MaxPacket
    }else{
-    if t.out!=0{t.Close();return nil,fmt.Errorf("multiple bulk OUT endpoints")};t.out=p.ID
+    if t.out!=0{t.Close();return nil,fmt.Errorf("multiple bulk OUT endpoints")};t.out=p.ID;t.outPacket=p.MaxPacket
    }
   }
  }
@@ -241,5 +244,30 @@ func(t *Transport) SetTimeout(ms uint32)error{
   r,_,e:=setPolicy.Call(t.h,uintptr(p),3,4,uintptr(unsafe.Pointer(&ms)))
   if r==0{return fmt.Errorf("WinUsb_SetPipePolicy: %w",e)}
  }
+ return nil
+}
+
+// Only our private vendor interface, never the FEL/ADB transport.
+func OpenBulk(d Device)(*Transport,error){
+ if BulkSerial(d.Instance)==""{return nil,fmt.Errorf("not a Cinemood Bulk benchmark instance")}
+ d.GUIDs=append(append([]string{},d.GUIDs...),BulkGUID)
+ t,e:=OpenExclusive(d);if e!=nil{return nil,e}
+ if t.descriptor.Class!=0xff||t.descriptor.Subclass!=0x51||t.descriptor.Protocol!=1||
+ t.in!=0x81||t.out!=2||t.inPacket!=t.outPacket||(t.inPacket!=64&&t.inPacket!=512){
+  t.Close();return nil,fmt.Errorf("unexpected Bulk interface/endpoint descriptors")
+ }
+ return t,nil
+}
+func(t *Transport) PacketSize()uint16{return t.inPacket}
+// WINUSB_SETUP_PACKET passed by value (8-byte struct in a single register on Windows x64).
+func(t *Transport) BulkControl(typ,request byte,value,index uint16,b []byte)error{
+ if unsafe.Sizeof(uintptr(0))!=8||t.descriptor.Class!=0xff||t.descriptor.Subclass!=0x51||t.descriptor.Protocol!=1||len(b)>65535{return fmt.Errorf("unsupported Bulk control transport")}
+ packet:=uint64(typ)|uint64(request)<<8|uint64(value)<<16|uint64(index)<<32|uint64(len(b))<<48
+ var ptr uintptr;if len(b)>0{ptr=uintptr(unsafe.Pointer(&b[0]))}
+ var n uint32
+ r,_,e:=controlTransfer.Call(t.h,uintptr(packet),ptr,uintptr(len(b)),uintptr(unsafe.Pointer(&n)),0)
+ runtime.KeepAlive(b)
+ if r==0{return fmt.Errorf("WinUsb_ControlTransfer %02X: %w",request,e)}
+ if n!=uint32(len(b)){return fmt.Errorf("short control response: %d / %d",n,len(b))}
  return nil
 }

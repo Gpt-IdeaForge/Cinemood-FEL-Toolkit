@@ -20,7 +20,7 @@ var appVersion=buildinfo.Version
 var windowTitle="Cinemood FEL Toolkit v"+appVersion
 const (
  wmDestroy=2;wmClose=0x10;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorEdit=0x133;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
- idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118;idRAMDMA=119
+ idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118;idRAMDMA=119;idBulk=120;idRunBulk=121;idBulkDouble=122;idBulkExit=123
 )
 var(
  user=syscall.NewLazyDLL("user32.dll")
@@ -151,6 +151,11 @@ func initUI(){
  button("runsd",idRunSD,0,0,1,1)
  button("usbtest",idUSBTest,0,0,1,1)
  button("runusbtest",idRunUSBTest,0,0,1,1)
+ button("bulk",idBulk,0,0,1,1)
+ button("runbulk",idRunBulk,0,0,1,1)
+ add("bulkdouble","BUTTON",0x00010003,idBulkDouble,0,0,1,1,font)
+ button("bulkexit",idBulkExit,0,0,1,1)
+ add("bulklog","EDIT",0x00a10844,0,0,0,1,1,font)
  add("ramradio","BUTTON",0x00000004,0,0,0,1,1,font)
  add("sdradio","BUTTON",0x00000004,0,0,0,1,1,font)
  add("ramro","BUTTON",0x00000002,0,0,0,1,1,font)
@@ -182,6 +187,8 @@ type connectionView struct { status,detail,heading,body,linkText,linkURL string;
 func viewFor(r result) connectionView {
  var v connectionView
  switch r.state {
+ case "bulk_ready","bulk_driver","bulk_wait":
+  return bulkView(r)
  case "usbtest":
   v.status=tr("●  Подключён USB-диск","●  USB disk connected")
   v.detail=r.detail;v.heading=tr("RAM-диск","RAM disk")
@@ -304,7 +311,7 @@ func render(){
  text("version","v"+appVersion)
  r:=last
  ready:=r.state=="ready"&&!dirty
- if page>1&&page!=5&&!ready&&!operationActive()&&!(page==4&&sdLast!=nil&&last.state=="error"){page=1;clearPowerHistory()}
+ if page>1&&page!=5&&page!=6&&!ready&&!operationActive()&&!(page==4&&sdLast!=nil&&last.state=="error"){page=1;clearPowerHistory()}
  visible("back",page>1);visible("next",page==1)
  enabled("back",!operationActive()&&(page!=5||!usbTestSession||ready))
  for _,name:=range []string{"poweroff","restart","sd","usbtest"}{visible(name,page==2)}
@@ -340,8 +347,10 @@ func render(){
    v.heading=tr("Диагностика SD-карты","SD card diagnostics");v.body=sdBody()
   case 5:
    v.heading="USB Mass Storage";v.body=usbTestBody()
+  case 6:
+   v.heading="USB Bulk Benchmark";v.body=bulkBody()
   }
-  v.linkText="";v.linkURL="";v.adbAction=false
+  if page!=6||r.state!="bulk_driver"{v.linkText="";v.linkURL=""};v.adbAction=false
  }
  if advancePending{
   v.heading=tr("Проверяем соединение перед переходом…","Verifying the connection before continuing…")
@@ -371,7 +380,8 @@ func render(){
  }
  renderedView=v
  renderUSBTest()
- renderedLog=showLog||page==4||page==5
+ renderBulk()
+ renderedLog=showLog||page==4||page==5||page==6
  layoutUI()
 }
 
@@ -435,6 +445,7 @@ func scan(blocked string)result{
   if len(server)>0{return adbConnection(nil,server)}
   return result{state:"scanerror",detail:e.Error()}
  }
+ if r:=bulkConnection(inv);r.state!=""{return r}
  if r:=mscConnection(inv);r.state!=""{return r}
  if len(inv.FEL)>1{return result{state:"multiple"}}
  if len(inv.FEL)==0{
@@ -505,6 +516,7 @@ func tick(){
  handlePowerEvents()
  handleSDEvents()
  handleUSBTest()
+ handleBulk()
  select{
  case r:=<-rebootResults:
   rebootPending=false
@@ -529,6 +541,7 @@ func tick(){
    if usbMSCInactiveSince.IsZero(){usbMSCInactiveSince=time.Now()}else if time.Since(usbMSCInactiveSince)>=2*time.Second{r.state="usbtest_lost"}
   }else{usbMSCInactiveSince=time.Time{}}
   last=r
+  if page==1&&(r.state=="bulk_ready"||r.state=="bulk_driver"){page=6}
   recordUSBTest(r)
   updateMSCPage(r)
   lastCompleted=time.Now()
@@ -540,6 +553,7 @@ func tick(){
  maybeStartPower()
  maybeStartSD()
  maybeStartUSBTest()
+ maybeStartBulk()
  if !operationActive()&&!busy&&time.Since(lastCompleted)>time.Second{startScan(false)}
 }
 func openURL(url string){
@@ -563,6 +577,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   if wp!=1{layoutUI()}
   return 0
  case wmClose:
+  if bulkActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь завершения USB Bulk.","Wait for USB Bulk to finish.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
   if usbTestActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь подключения RAM-диска.","Wait for the RAM disk dispatch.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
   if sdActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь окончания диагностики SD.","Wait for the SD diagnostic to finish.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
   if powerKind!=""{
@@ -579,6 +594,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
  case wmDeviceChange:
   // Invalidate immediately and let the next scan verify the current connection.
   generation++;lastError="";dirty=true;advancePending=false
+  if page==6{if bulkActive&&!bulkStarted{bulkActive=false;bulkLine("Cancelled: USB connection changed")};if bulkActive{render();return 0};last=result{state:"bulk_wait"};render();if !busy{startScan(true)};return 0}
   if page==5{if usbTestActive&&!usbTestStarted{usbTestActive=false;usbTestLine("Cancelled: USB connection changed")};if usbTestActive{render();return 0};last=result{state:"usbtest_wait"};render();if !busy{startScan(true)};return 0}
   if sdActive{if sdStarted{render();return 0};sdActive=false}
   if powerKind!=""{
@@ -620,6 +636,10 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   case idRunSD:queueSD()
   case idUSBTest:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=5;resetUSBTest();render()}
   case idRunUSBTest:queueUSBTest()
+  case idBulk:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=6;bulkLines=nil;bulkRendered="";text("bulklog","");render()}
+  case idRunBulk:queueBulk(false)
+  case idBulkExit:queueBulk(true)
+  case idBulkDouble:if page==6&&!dirty&&last.state=="ready"&&!operationActive(){v,_,_:=send.Call(controls["bulkdouble"],0xf0,0,0);bulkDouble=v==1};render()
   case idRAMFill:usbFill=sendCheck();render()
   case idRAMDMA:if page==5&&!dirty&&last.state=="ready"&&!operationActive(){v,_,_:=send.Call(controls["ramdma"],0xf0,0,0);usbDMA=v==1};render()
   case idRAMSize:if wp>>16==1{selectRAMSize()} // CBN_SELCHANGE
@@ -665,7 +685,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   // labels. Transparent text is fine for labels but leaves old glyphs
   // behind in an EDIT when Windows scrolls/redraws only part of its client.
   // Keep the white background opaque for every scrollable text field.
-  if lp!=0&&(lp==controls["powerlog"]||lp==controls["sdlog"]||lp==controls["usbtestlog"]||lp==controls["detailScroll"]||lp==controls["bodyScroll"]){
+  if lp!=0&&(lp==controls["powerlog"]||lp==controls["sdlog"]||lp==controls["usbtestlog"]||lp==controls["bulklog"]||lp==controls["detailScroll"]||lp==controls["bodyScroll"]){
    setBkColor.Call(wp,rgb(255,255,255))
    setBkMode.Call(wp,2) // OPAQUE
   }else{

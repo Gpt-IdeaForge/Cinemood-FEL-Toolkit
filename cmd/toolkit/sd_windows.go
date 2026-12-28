@@ -25,7 +25,7 @@ var(
  sdLast *sdEvent
  lastSDLog string
 )
-func operationActive()bool{return powerKind!=""||sdActive||usbTestActive}
+func operationActive()bool{return powerKind!=""||sdActive||usbTestActive||bulkActive}
 func queueSD(){
  if page!=4||dirty||last.state!="ready"||operationActive(){return}
  sdActive=true;sdStarted=false;sdLast=nil;lastSDLog=""

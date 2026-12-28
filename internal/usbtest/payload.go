@@ -23,3 +23,11 @@ func Serial()(string,error){
 //go:embed dram_init.b64
 var dramEncoded string
 func DRAMInit()([]byte,error){return base64.StdEncoding.DecodeString(strings.TrimSpace(dramEncoded))}
+
+//go:embed bulk.b64
+var bulkEncoded string
+func BulkPayload()([]byte,error){
+ b,e:=base64.StdEncoding.DecodeString(strings.TrimSpace(bulkEncoded))
+ if e!=nil||len(b)<32||len(b)>0x3000{return nil,fmt.Errorf("USB Bulk firmware not built or invalid")}
+ return b,nil
+}

@@ -25,3 +25,9 @@ func TestUSBTestIdentity(t *testing.T){
   if USBTestSerial(bad)!=""||classify(usbEvidence{instance:bad})=="usbtest"{t.Fatal("unrelated device matched")}
  }
 }
+
+func TestBulkIdentity(t *testing.T){
+ good:="USB\\VID_1209&PID_0002\\C4T0123456789ABCDEF"
+ if BulkSerial(good)==""||classify(usbEvidence{instance:good,problem:28})!="bulk"{t.Fatal("Bulk interface not recognized without driver")}
+ if BulkSerial("USB\\VID_1209&PID_0002\\OTHER")!=""||BulkSerial("USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF")!=""{t.Fatal("unrelated device classified as Bulk")}
+}

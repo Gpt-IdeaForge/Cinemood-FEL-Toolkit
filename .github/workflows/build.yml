@@ -2,7 +2,7 @@ name: Windows build
 
 on:
   push:
-    branches: ['main', 'prepare/0.5.2']
+    branches: ['main', 'prepare/0.5.3']
   workflow_dispatch:
 
 permissions:
@@ -35,6 +35,11 @@ jobs:
         run: |
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/test_dma_plan.c -o /tmp/test-usb-dma
           /tmp/test-usb-dma
+      - name: Test direct USB Bulk protocol and pattern
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbbulk/test_stream.c -o /tmp/test-bulk
+          /tmp/test-bulk
+          gcc -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -ffreestanding -fno-builtin -fsyntax-only firmware/usbbulk/device.c
       - name: Verify tested DRAM initialization helper
         run: |
           base64 -d internal/usbtest/dram_init.b64 > /tmp/dram-init.bin
@@ -44,10 +49,13 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi
           bash firmware/usbtest/build.sh
+          bash firmware/usbbulk/build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: usb-test-payload
-          path: internal/usbtest/payload.b64
+          path: |
+            internal/usbtest/payload.b64
+            internal/usbtest/bulk.b64
           if-no-files-found: error
   build:
     needs: native

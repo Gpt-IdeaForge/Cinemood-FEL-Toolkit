@@ -4,7 +4,7 @@
 
 An independent diagnostic and recovery tool for CINEMOOD IVI projectors with an Allwinner A33 and internal microSD storage.
 
-**Status: v0.5.2 preview (USB DMA experiment, based on v0.5.1).** FEL/ADB connection, power monitoring, shutdown, restart, SD diagnostics and USB Mass Storage with a 128/256/512 MiB RAM disk are implemented. The user confirmed v0.5.1 on the projector, including RAM disk reads at 15.2 MB/s; safe eject from Windows still does not always return to FEL. The new DMA path requires physical-device testing. SD image creation/restoration and USB writes are not yet available.
+**Status: v0.5.3 preview (USB Bulk Benchmark experiment, based on v0.5.2).** FEL/ADB connection, power monitoring, shutdown, restart, SD diagnostics and USB Mass Storage with a 128/256/512 MiB RAM disk are implemented. The user confirmed v0.5.1 on the projector, including RAM disk reads at 15.2 MB/s; safe eject from Windows still does not always return to FEL. The new DMA path requires physical-device testing. SD image creation/restoration and Mass Storage media writes are not yet available.
 
 ## 1. What is FEL?
 
@@ -159,3 +159,9 @@ The new “USB DMA” checkbox is enabled by default. With USB High Speed, align
 The journal shows expected SHA-256 hashes of benchmark.bin and largefile.bin, independently computed on the PC from the current RAM disk seed. Copy both files to the PC and compare hashes with PowerShell `Get-FileHash .\largefile.bin` (similarly for benchmark.bin). To measure speed, copy without Windows caching, for example `robocopy D:\ C:\Temp\CinemoodDMA largefile.bin /J /R:0 /W:0` (replace the drive letter and destination folder). DMA mode and its speed have not been confirmed on the physical device. If the disk fails to connect or reads fail, return to FEL via Right/cable disconnection and retry with USB DMA unchecked. v0.5.1 remains available for rollback.
 
 The implementation is based on the register layout and internal DMA sequence in the [Allwinner SUN8IW5 driver](https://github.com/allwinner-zh/linux-3.4-sunxi/blob/master/drivers/usb/sunxi_usb/udc/sunxi_udc_dma.c).
+
+### USB Bulk Benchmark (v0.5.3 preview)
+
+A separate dashboard tool, without SD, SCSI, a RAM disk or USBSTOR. The temporary ARM module uses the same verified DRAM initialization, a 128 KiB immutable pattern and its own WinUSB interface. Select single FIFO or “Double FIFO”, connect the interface, then start the measurements. Repeat after returning to FEL with the other FIFO. USB ID 1209:0002 is **for private laboratory testing only**, not for distributed devices; the PID is not unique. If Windows does not install WinUSB automatically, use Zadig only for Cinemood USB Bulk (1209:0002); do not change the FEL or MSC drivers.
+
+At High Speed each pass reads/transfers 32 MiB, at Full Speed 4 MiB. Requests are 4/64/1024 KiB for IN and 64/1024 KiB for OUT; DMA IN is skipped at FS. OUT uses PIO with full pattern verification; DMA OUT is not yet implemented. The report includes host time (including host-side data verification), native time, PIO/DMA bytes and the number of DMA transactions. Only a complete match of pattern and counters passes. On error the test stops; return to FEL. “Return to FEL”, holding Right and physically unplugging the cable use the verified RTC/watchdog mechanism. The new mode has not yet been tested on physical hardware. Do not publish the test build as a stable release.

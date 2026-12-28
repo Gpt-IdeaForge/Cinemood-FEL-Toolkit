@@ -134,7 +134,7 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   y+=u(32)+gap
   put("poweroff",m,y,bw,u(32));put("restart",m+bw+gap,y,content-bw-gap,u(32))
   y+=u(32)+gap
-  put("usbtest",m,y,bw,u(32));y+=u(32)+u(12)
+  put("usbtest",m,y,bw,u(32));put("bulk",m+bw+gap,y,content-bw-gap,u(32));y+=u(32)+u(12)
  }else if s.tool==5{
   put("ramradio",m,y,u(140),u(24));put("sdradio",m+u(150),y,u(190),u(24))
   put("ramlabel",m+u(350),y+u(3),u(58),u(20));put("ramsize",m+u(410),y,u(105),u(24))
@@ -142,6 +142,9 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   put("ramro",m,y,u(140),u(24));put("ramfill",m+u(150),y,u(275),u(24));put("ramdma",m+u(435),y,content-u(435),u(24))
   y+=u(28)+u(5)
   put("runusbtest",m,y,min(content,u(218)),u(32));y+=u(32)+u(12)
+ }else if s.tool==6{
+  put("bulkdouble",m,y,content,u(24));y+=u(28)+u(5)
+  bw:=(content-gap)/2;put("runbulk",m,y,bw,u(32));put("bulkexit",m+bw+gap,y,content-bw-gap,u(32));y+=u(32)+u(12)
  }else if s.tool==3||s.tool==4{
   name:="monitor";if s.tool==4{name="runsd"};if s.tool==5{name="runusbtest"}
   put(name,m,y,min(content,u(218)),u(32))
@@ -167,7 +170,7 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   body:=bounded(s.bodyHeight+u(6),min(u(65),free/2),max(1,free-u(64)-gap))
   put("body",m,y,content,body)
   y+=body+gap
-  name:="powerlog";if s.tool==4{name="sdlog"};if s.tool==5{name="usbtestlog"}
+  name:="powerlog";if s.tool==4{name="sdlog"};if s.tool==5{name="usbtestlog"};if s.tool==6{name="bulklog"}
   put(name,m,y,content,max(1,nav-u(12)-y))
  }else{
   put("body",m,y,content,free)

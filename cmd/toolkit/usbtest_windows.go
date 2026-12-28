@@ -78,7 +78,7 @@ func runUSBTest(key,serial string,fill bool,mib int,dma bool)(out usbTestEvent){
  if fill{var e error;out.benchHash,out.largeHash,e=fel.RAMTestHashes(serial,mib);if e!=nil{out.err=e;return}}
  code,e:=usbtest.Payload();if e!=nil{out.err=e;return}
  inv,e:=winusb.Scan();if e!=nil{out.err=e;return}
- if len(inv.FEL)!=1||felKey(inv.FEL[0])!=key||len(inv.USBTest)!=0{out.err=fmt.Errorf("FEL connection changed or another USB test device is present");return}
+ if len(inv.FEL)!=1||felKey(inv.FEL[0])!=key||len(inv.USBTest)!=0||len(inv.Bulk)!=0{out.err=fmt.Errorf("FEL connection changed or another USB test device is present");return}
  t,e:=winusb.OpenExclusive(inv.FEL[0]);if e!=nil{out.err=e;return};defer t.Close()
  v,e:=fel.QueryVersion(t);if e!=nil{out.err=e;return}
  if e=t.SetTimeout(15000);e!=nil{out.err=e;return}

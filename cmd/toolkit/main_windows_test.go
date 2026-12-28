@@ -88,3 +88,11 @@ func TestMSCWizardReturn(t *testing.T){
   {true,false,"ready",true},{false,false,"ready",false},{true,true,"scanerror",false},
  }{if got:=mscReturnToStart(c.session,c.seen,c.state);got!=c.want{t.Errorf("%+v => %v",c,got)}}
 }
+
+func TestBulkConnection(t *testing.T){
+ d:=winusb.Device{Instance:"USB\\VID_1209&PID_0002\\C4T0123456789ABCDEF",Started:true,StatusKnown:true,Service:"WinUSB"}
+ if r:=bulkConnection(winusb.Inventory{Bulk:[]winusb.Device{d}});r.state!="bulk_ready"{t.Fatal(r)}
+ if r:=bulkConnection(winusb.Inventory{Bulk:[]winusb.Device{d},FEL:[]winusb.Device{{}}});r.state!="multiple"{t.Fatal(r)}
+ d.Service="";d.Problem=28
+ if r:=bulkConnection(winusb.Inventory{Bulk:[]winusb.Device{d}});r.state!="bulk_driver"{t.Fatal(r)}
+}

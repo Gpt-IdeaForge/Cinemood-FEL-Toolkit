@@ -1,0 +1,163 @@
+package main
+
+import(
+ "fmt"
+ "strings"
+ "time"
+ "unsafe"
+ "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/fel"
+ "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/power"
+ "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/usbbulk"
+ "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/usbtest"
+ "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/winusb"
+)
+type bulkEvent struct{line string;done,sent bool;err error}
+var(
+ bulkActive,bulkStarted,bulkDouble bool
+ bulkAction,bulkKey,bulkSerial,bulkRendered string
+ bulkGeneration uint64
+ bulkLines []string
+ bulkEvents=make(chan bulkEvent,64)
+)
+func bulkLine(s string){if len(bulkLines)>=160{bulkLines=bulkLines[1:]};bulkLines=append(bulkLines,time.Now().Format("15:04:05")+" | "+s)}
+func bulkConnection(inv winusb.Inventory)result{
+ if len(inv.Bulk)==0{return result{}}
+ if len(inv.Bulk)>1||len(inv.FEL)>0||len(inv.USBTest)>0{return result{state:"multiple",detail:"FEL / MSC / Bulk: multiple devices"}}
+ d:=inv.Bulk[0];if winusb.BulkSerial(d.Instance)==""{return result{}}
+ state:="bulk_ready";if d.Problem!=0||!d.Started||!strings.EqualFold(d.Service,"WinUSB"){state="bulk_driver"}
+ return result{state:state,key:d.Instance,driver:d.Service,problem:d.Problem,detail:deviceDetail([]winusb.Device{d})}
+}
+func bulkView(r result)connectionView{
+ v:=connectionView{detail:r.detail,heading:"USB Bulk Benchmark"}
+ switch r.state{
+ case "bulk_ready":
+  v.status=tr("●  USB Bulk · WinUSB","●  USB Bulk · WinUSB")
+  v.body=tr("Тестовый интерфейс подключён. Можно измерять USB. Для возврата в FEL удерживайте «Вправо».","Test interface connected. Ready to measure USB. Hold Right to return to FEL.")
+ case "bulk_driver":
+  v.status=tr("●  USB Bulk · нужен WinUSB","●  USB Bulk · WinUSB required")
+  v.body=tr("Дождитесь установки WinUSB. Если Windows не установит его автоматически, в Zadig выберите только Cinemood USB Bulk с ID 1209:0002. Не меняйте драйвер FEL/MSC.","Wait for WinUSB installation. If Windows does not install it automatically, use Zadig and select only Cinemood USB Bulk with ID 1209:0002. Do not change the FEL/MSC driver.")
+  v.linkText=tr("Скачать Zadig","Download Zadig");v.linkURL="https://zadig.akeo.ie/"
+ default:
+  v.status=tr("○  Ожидаем USB Bulk","○  Waiting for USB Bulk")
+  v.body=tr("Ожидаем появления тестового интерфейса. Если он не появился, удерживайте «Вправо» или снова войдите в FEL вручную.","Waiting for the test interface. If it does not appear, hold Right or manually enter FEL again.")
+ }
+ return v
+}
+func bulkBody()string{
+ if bulkActive{
+  switch bulkAction{case "launch":return tr("Инициализация DRAM и USB. Не отключайте кабель.","Preparing DRAM and USB. Do not disconnect the cable.")
+  case "exit":return tr("Возврат в FEL…","Returning to FEL…")
+  default:return tr("Измеряем передачу напрямую через WinUSB. Дождитесь окончания; данные проверяются.","Measuring direct WinUSB transfers. Wait for completion; data is verified.")}
+ }
+ switch last.state{
+ case "ready":return tr("Прямой обмен USB, без диска и SCSI. Выберите FIFO, затем подключите тестовый интерфейс. После теста вернитесь в FEL и повторите с другим FIFO.","Direct USB without a disk or SCSI. Select FIFO and connect the test interface. Return to FEL after the test to compare the other FIFO.")
+ case "bulk_ready":return tr("Запустите тест PIO и DMA IN, а также PIO OUT с проверкой данных. Для сравнения другого FIFO вернитесь в FEL. Удержание «Вправо» также возвращает в FEL.","Run PIO and DMA IN and verified PIO OUT. Return to FEL to compare the other FIFO. Holding Right also returns to FEL.")
+ case "bulk_driver","bulk_wait":return bulkView(last).body
+ default:return tr("Интерфейс не обнаружен. Переподключите кубик или войдите в FEL вручную.","Interface not detected. Reconnect or manually enter FEL.")
+ }
+}
+func renderBulk(){
+ on:=page==6
+ for _,n:=range []string{"runbulk","bulkdouble","bulkexit","bulklog"}{visible(n,on)}
+ visible("bulk",page==2);text("bulk","USB Bulk Benchmark")
+ enabled("bulk",last.state=="ready"&&!dirty&&!operationActive())
+ if !on{return}
+ text("bulkdouble",tr("Двойной FIFO","Double FIFO"));send.Call(controls["bulkdouble"],0xf1,boolCheck(bulkDouble),0)
+ ready:=last.state=="ready"&&!dirty&&!operationActive()
+ live:=last.state=="bulk_ready"&&!dirty&&!operationActive()
+ enabled("bulkdouble",ready);enabled("runbulk",ready||live);enabled("bulkexit",live)
+ label:=tr("Подключить USB Bulk","Connect USB Bulk")
+ if last.state=="bulk_ready"{label=tr("Начать замеры","Start benchmark")}
+ if bulkActive{label=tr("Выполняется…","Running…")}
+ text("runbulk",label);text("bulkexit",tr("Вернуть в FEL","Return to FEL"))
+ log:=strings.Join(bulkLines,"\r\n")
+ if log!=bulkRendered{text("bulklog",log);bulkRendered=log}
+}
+func queueBulk(exit bool){
+ if page!=6||dirty||operationActive(){return}
+ kind:=""
+ if last.state=="ready"&&!exit{kind="launch"}else if last.state=="bulk_ready"{kind="bench";if exit{kind="exit"}}
+ if kind==""{return}
+ g,key:=generation,last.key
+ if kind=="launch"{
+  ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Загрузить временный USB Bulk Benchmark для CINEMOOD IVI A33 с 1 ГиБ DDR3L? SD-карта не используется. FEL временно исчезнет.","Load temporary USB Bulk Benchmark for CINEMOOD IVI A33 with 1 GiB DDR3L? SD is not used. FEL will temporarily disappear.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
+  if ans!=6||generation!=g||dirty||last.key!=key{return}
+  serial,e:=usbtest.Serial();if e!=nil{bulkLine(e.Error());render();return};bulkSerial=serial
+  bulkLine(fmt.Sprintf("USB Bulk | double FIFO requested: %t | %s",bulkDouble,serial))
+ }
+ bulkAction=kind;bulkKey=key;bulkGeneration=g;bulkActive=true;bulkStarted=false;render();maybeStartBulk()
+}
+func maybeStartBulk(){
+ if !bulkActive||bulkStarted||busy{return}
+ if dirty||page!=6||generation!=bulkGeneration||last.key!=bulkKey{
+  bulkActive=false;bulkLine("Cancelled: connection changed");render();return
+ }
+ bulkStarted=true;kind,key,serial,double:=bulkAction,bulkKey,bulkSerial,bulkDouble
+ go func(){
+  var sent bool;var e error
+  if kind=="launch"{sent,e=launchBulk(key,serial,double)}else{e=runBulk(key,kind=="exit")}
+  bulkEvents<-bulkEvent{done:true,sent:sent,err:e}
+ }()
+}
+func bulkReport(s string){bulkEvents<-bulkEvent{line:s}}
+func launchBulk(key,serial string,double bool)(bool,error){
+ code,e:=usbtest.BulkPayload();if e!=nil{return false,e}
+ inv,e:=winusb.Scan();if e!=nil{return false,e}
+ if len(inv.FEL)!=1||felKey(inv.FEL[0])!=key||len(inv.Bulk)!=0||len(inv.USBTest)!=0{return false,fmt.Errorf("FEL connection changed or another USB device is present")}
+ t,e:=winusb.OpenExclusive(inv.FEL[0]);if e!=nil{return false,e};defer t.Close()
+ v,e:=fel.QueryVersion(t);if e!=nil{return false,e}
+ if e=t.SetTimeout(15000);e!=nil{return false,e}
+ m,e:=fel.NewMMIO(t,v);if e!=nil{return false,e}
+ flag,e:=m.Read32(0x01f00108)
+ if e==nil&&flag!=0&&flag!=0x5aa5a55a{e=fmt.Errorf("RTC boot request already present")}
+ if e==nil{p,err:=power.Open(m);e=err;if e==nil{e=p.CheckDRAMRail()}}
+ closeErr:=m.Close();if e!=nil{return false,e};if closeErr!=nil{return false,closeErr}
+ init,e:=usbtest.DRAMInit();if e!=nil{return false,e}
+ profile,e:=fel.PrepareDRAM(t,v,init,128);if e!=nil{return false,e};bulkReport(profile)
+ if e=t.SetTimeout(3000);e!=nil{return false,e}
+ // Reuse SRAM handoff format; fill flag is FIFO selection for this different payload.
+ return fel.LaunchUSBTest(t,v,code,serial,double,128,true)
+}
+func runBulk(key string,exit bool)error{
+ inv,e:=winusb.Scan();if e!=nil{return e}
+ if len(inv.Bulk)!=1||inv.Bulk[0].Instance!=key||len(inv.FEL)!=0||len(inv.USBTest)!=0{return fmt.Errorf("USB Bulk connection changed")}
+ t,e:=winusb.OpenBulk(inv.Bulk[0]);if e!=nil{return e};defer t.Close()
+ if e=t.SetTimeout(12000);e!=nil{return e}
+ s,e:=usbbulk.ReadStatus(t);if e!=nil{return e}
+ if exit{return t.BulkControl(0x40,0xb2,0,0,nil)}
+ if (s.State!=0&&s.State!=4)||s.Error!=0{return fmt.Errorf("native status %+v; return to FEL before retry",s)}
+ if s.Packet!=uint32(t.PacketSize()){return fmt.Errorf("packet size mismatch")}
+ mib:=32;speed:="HS";fifo:="single"
+ if s.Packet==64{mib=4;speed="FS"}else if s.Double==1{fifo="double"}
+ bulkReport(fmt.Sprintf("%s | packet %d | FIFO %s | %d MiB per pass | WinUSB QD=1 | full integrity verification",speed,s.Packet,fifo,mib))
+ // DMA last: retain PIO results if the experimental engine stalls.
+ for _,mode:=range []int{0,2,1}{
+  if mode==1&&s.Packet!=512{bulkReport("DMA IN skipped: USB Full Speed");continue}
+  for _,k:=range []int{4,64,1024}{
+   if mode==2&&k==4{continue}
+   bulkReport(fmt.Sprintf("Running mode %d | %d KiB ...",mode,k))
+   r,e:=usbbulk.Benchmark(t,mode,k,mib);if e!=nil{
+    if st,x:=usbbulk.ReadStatus(t);x==nil{bulkReport(fmt.Sprintf("Native status: %+v",st))}
+    return e
+   };bulkReport(r.String())
+  }
+ }
+ return nil
+}
+func handleBulk(){
+ for{
+  select{case ev:=<-bulkEvents:
+   if ev.line!=""{bulkLine(ev.line)}
+   if ev.done{
+    bulkActive=false;bulkStarted=false
+    if ev.err!=nil{bulkLine("ERROR: "+ev.err.Error())}else if bulkAction=="bench"{bulkLine("PASS: verified data and native counters")}else if bulkAction=="exit"{bulkLine("FEL return requested")}
+    if bulkAction=="launch"{
+     if ev.sent{bulkLine("EXECUTE sent; waiting for USB enumeration")}else{bulkLine("Dispatch unconfirmed; return to FEL before retry");lastError=bulkKey}
+     last=result{state:"bulk_wait"};usbTestWait=time.Now().Add(2*time.Second)
+    }else if bulkAction=="exit"{last=result{state:"bulk_wait"};usbTestWait=time.Now().Add(2*time.Second)}
+    dirty=false
+   }
+   render()
+  default:return}
+ }
+}
