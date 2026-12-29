@@ -19,6 +19,8 @@
 #define SD_REF_CLOCK 0x80000000u
 #define SD_PLL_PROFILE 0x90041811u
 #define SD_CLOCK50(sample) (0x8100030bu | ((uint32_t)(sample)<<20))
+#define SD_SAMPLE_PHASE 3u
+#define SD_FIXED_CLOCK SD_CLOCK50(SD_SAMPLE_PHASE)
 #define SD_RINT_ERR 0xbfc2u
 #define SD_IDST_ERR 0x634u
 #define SD_OWN 0x80000000u
@@ -47,12 +49,11 @@ static inline unsigned sd_descriptors(volatile struct sd_desc *d,uint32_t dst,ui
  }
  return n;
 }
-/* Choose the midpoint of the widest consecutive successful sample window. */
-static inline int sd_phase(unsigned mask){
- unsigned best=0,start=0;for(unsigned i=0;i<8;){if(!(mask&(1u<<i))){i++;continue;}unsigned j=i;while(j<8&&(mask&(1u<<j)))j++;if(j-i>best){best=j-i;start=i;}i=j;}
- return best?(int)(start+(best-1)/2):-1;
-}
 struct sd_trial {uint32_t clock,status,rint,idst,r1,desc;};
 struct sd_result {uint32_t magic,status,stage,lastcmd,rint,idst,r1,desc,clock,width,pll,hs,mask,phase,bytes,ticks1,ticks2,crc,crc0,crc16,crc2048,refcrc,cleanup,tries;
- uint8_t check[64],sw[64];struct sd_trial trial[8];};
+ uint8_t check[64],sw[64];struct sd_trial trial[8];
+ /* Preserve original failure and expose independent cleanup diagnostics. */
+ uint32_t done1,done2,fail_lba,recovery,rec_clock,rec_cmd,rec_irq,rec_r1,rec_status;
+};
+_Static_assert(sizeof(struct sd_result)<=0x200,"SD result exceeds SRAM slot");
 #endif

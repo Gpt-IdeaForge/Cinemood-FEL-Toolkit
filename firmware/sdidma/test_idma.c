@@ -9,7 +9,7 @@ int main(void){
  assert(sd_descriptors(d,SD_B,SD_REF_BYTES)==4);assert(sd_descriptors(d,SD_A+SD_TEST_BYTES-512,512)==1);
  assert(sd_descriptors(d,SD_A+SD_TEST_BYTES-512,1024)==0);assert(sd_descriptors(d,SD_REF,SD_REF_BYTES)==0);assert(sd_descriptors(d,0xfffffe00u,1024)==0);assert(sd_descriptors(d,SD_A+1,512)==0);
  assert(sd_range(0,SD_CHUNK,2047));assert(!sd_range(0,SD_CHUNK,2046));assert(sd_range(0xffffffffu,512,0xffffffffu));assert(!sd_range(0xffffffffu,1024,0xffffffffu));assert(!sd_range(0,1,1));assert(!sd_range(0,0,1));
- assert(sd_phase(0)==-1&&sd_phase(0xff)==3&&sd_phase(0x1c)==3&&sd_phase(0x80)==7&&sd_phase(0x72)==5);
- assert(SD_CLOCK50(4)==0x8140030b);assert(SD_CLOCK50(7)==0x8170030b);
- puts("PASS: IDMA descriptor chain, destination/LBA bounds, phase selection");return 0;
+ assert(SD_SAMPLE_PHASE==3&&SD_FIXED_CLOCK==0x8130030b);
+ assert(SD_REF_CLOCK==0x80000000);
+ puts("PASS: IDMA descriptor chain, destination/LBA bounds, fixed clock profile");return 0;
 }

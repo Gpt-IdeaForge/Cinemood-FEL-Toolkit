@@ -139,7 +139,7 @@ func formatSDLog()string{
   if e.blocked{b.WriteString(tr("Переподключите кубик перед дальнейшими операциями.\r\n","Reconnect the projector before further operations.\r\n"))}
  }
  if e.err==nil||r.Command!=0||r.Attempts!=0||len(r.Sectors)>0{
-  fmt.Fprintf(&b,"%s\r\nCMD%d | Status %d | RINT 0x%08X\r\nCMD8: 0x%08X | OCR query: 0x%08X\r\nOCR: 0x%08X | ACMD41: %d\r\n",sdStatus(r.Status),r.Command,r.Status,r.RINT,r.R7,r.OCRQuery,r.OCR,r.Attempts)
+  fmt.Fprintf(&b,tr("Базовая проверка: %s\r\n","Basic test: %s\r\n")+"CMD%d | Status %d | RINT 0x%08X\r\nCMD8: 0x%08X | OCR query: 0x%08X\r\nOCR: 0x%08X | ACMD41: %d\r\n",sdStatus(r.Status),r.Command,r.Status,r.RINT,r.R7,r.OCRQuery,r.OCR,r.Attempts)
   formatCardDetails(&b,r)
   for _,s:=range r.Sectors{
    fmt.Fprintf(&b,tr("LBA %d: 512 байт, CRC32 %08X","LBA %d: 512 bytes, CRC32 %08X"),s.LBA,s.CRC32)
@@ -210,9 +210,11 @@ func formatExtended(b *strings.Builder,r sd.Result){
   line("CMD6 CHECK: %X","CMD6 CHECK: %X",x.Check)
   line("CMD6 SWITCH: %X","CMD6 SWITCH: %X",x.Switch)
   line("Эталон: CMD17 PIO, 128 КиБ, 24 МГц; CRC32 LBA0 %08X","Reference: CMD17 PIO, 128 KiB, 24 MHz; CRC32 LBA0 %08X",x.RefCRC)
-  line("Фазы выборки (выходная фаза 3, 128 КиБ CMD18 IDMA):","Sample phases (output phase 3, 128 KiB CMD18 IDMA):")
+  line("Фиксированные фазы: выборка 3 / выход 3 (128 КиБ CMD18 IDMA); без перебора.","Fixed phases: sample 3 / output 3 (128 KiB CMD18 IDMA); no scan.")
   for i,t:=range x.Trials{if t.Clock!=0{line("  Sample %d | CCU %08X | status %d | RINT %08X | IDST %08X | R1 %08X | DES %08X","  Sample %d | CCU %08X | status %d | RINT %08X | IDST %08X | R1 %08X | DES %08X",i,t.Clock,t.Status,t.RINT,t.IDST,t.R1,t.Descriptor)}}
-  line("Маска успешных фаз: %02X | проверено %d/8","Successful phase mask: %02X | tested %d/8",x.Mask,x.Tries)
+  line("Проверка фазы: %d/1 | маска успеха %02X","Phase check: %d/1 | success mask %02X",x.Tries,x.Mask)
+  line("Прочитано: проход 1 — %d/16 МиБ | проход 2 — %d/16 МиБ","Read: pass 1 — %d/16 MiB | pass 2 — %d/16 MiB",x.Done1/1048576,x.Done2/1048576)
+  if x.Status!=0&&(x.Stage==7||x.Stage==8){line("Сбой на проходе %d, LBA %d (начало порции 1 МиБ).","Failure in pass %d, LBA %d (start of 1 MiB chunk).",x.Stage-6,x.FailLBA)}
   if x.Verified{
    line("Выбрана фаза %d. CMD18, блоки по 1 МиБ, LBA 0, два прохода по 16 МиБ:","Selected phase %d. CMD18, 1 MiB chunks, LBA 0, two 16 MiB passes:",x.Phase)
    line("  1: %.3f с | %.2f МБ/с","  1: %.3f s | %.2f MB/s",float64(x.Ticks1)/24e6,x.Rate(x.Ticks1))
@@ -223,6 +225,16 @@ func formatExtended(b *strings.Builder,r sd.Result){
   }else if r.SpeedMismatch{line("ОШИБКА: CRC32 тестовых секторов не совпадает. Скорость не подтверждена.","ERROR: sample-sector CRC32 mismatch. Speed unverified.")}
   line("Итог IDMA: stage %d | status %d | CMD%d | RINT %08X | IDST %08X | R1 %08X | DES %08X | cleanup %d","IDMA result: stage %d | status %d | CMD%d | RINT %08X | IDST %08X | R1 %08X | DES %08X | cleanup %d",x.Stage,x.Status,x.LastCmd,x.RINT,x.IDST,x.R1,x.Descriptor,x.Cleanup)
   if x.Status!=0{line("Причина: %s","Reason: %s",sdStatus(x.Status))}
+  recovery:=tr("не начато","not started")
+  switch x.Recovery{
+  case 1:recovery=tr("остановка DMA/FIFO","DMA/FIFO shutdown")
+  case 2:recovery=tr("переход на 24 МГц","switch to 24 MHz")
+  case 3:recovery="CMD13"
+  case 4:recovery="CMD12"
+  case 5:recovery=tr("ожидание TRAN/READY","waiting for TRAN/READY")
+  case 6:recovery=tr("подтверждено (24 МГц, TRAN/READY)","confirmed (24 MHz, TRAN/READY)")
+  }
+  line("Восстановление: %s | CCU %08X | CMD%d | RINT %08X | R1 %08X | STATUS %08X","Recovery: %s | CCU %08X | CMD%d | RINT %08X | R1 %08X | STATUS %08X",recovery,x.RecClock,x.RecCmd,x.RecIRQ,x.RecR1,x.RecStatus)
  }else if r.ExtraFailure==nil&&r.Status==0{line("50 МГц IDMA пропущен: требуется поддержка 4-битной шины и SD High Speed.","50 MHz IDMA skipped: requires 4-bit bus and SD High Speed support.")}
  if f:=r.ExtraFailure;f!=nil{
   stage:=f.Stage

@@ -40,7 +40,7 @@ jobs:
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbbulk/test_stream.c -o /tmp/test-bulk
           /tmp/test-bulk
           gcc -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -ffreestanding -fno-builtin -fsyntax-only firmware/usbbulk/device.c
-      - name: Test MMC2 IDMA descriptor, range and phase planning
+      - name: Test MMC2 IDMA descriptor, range and fixed clock profile
         run: |
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/sdidma/test_idma.c -o /tmp/test-sdidma
           /tmp/test-sdidma
@@ -146,4 +146,4 @@ jobs:
           gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Cinemood FEL Toolkit $tag" --prerelease \
-            --notes "Experimental read-only MMC2 IDMA CMD18 at 50 MHz / 4-bit, sample-phase scan, native timing and independent integrity checks. No SD write commands or voltage changes. RAM/USB features unchanged from hardware-tested v0.5.5. / Экспериментальная диагностика SD только чтение: MMC2 IDMA CMD18 50 МГц / 4 бита, подбор фазы, нативное время и сравнение данных. Без записи SD и смены напряжения. RAM/USB без изменений с проверенной v0.5.5."
+            --notes "Experimental read-only MMC2 IDMA CMD18 at 50 MHz / 4-bit, fixed sample/output phase 3, bounded 24 MHz recovery, native timing and independent integrity checks. No SD write commands or voltage changes. RAM/USB features unchanged from hardware-tested v0.5.5. / Экспериментальная диагностика SD только чтение: MMC2 IDMA CMD18 50 МГц / 4 бита, фиксированные фазы 3/3, восстановление на 24 МГц, нативное время и сравнение данных. Без записи SD и смены напряжения. RAM/USB без изменений с проверенной v0.5.5."
