@@ -112,7 +112,7 @@ func launchBulk(key,serial string)(bool,error){
  if e==nil{p,err:=power.Open(m);e=err;if e==nil{e=p.CheckDRAMRail()}}
  closeErr:=m.Close();if e!=nil{return false,e};if closeErr!=nil{return false,closeErr}
  init,e:=usbtest.DRAMInit();if e!=nil{return false,e}
- profile,e:=fel.PrepareDRAM(t,v,init,128);if e!=nil{return false,e};bulkReport(profile)
+ profile,e:=fel.PrepareDRAM(t,v,init,128);if profile!=""{bulkReport(profile)};if e!=nil{return false,e}
  if e=t.SetTimeout(3000);e!=nil{return false,e}
  // Reuse SRAM handoff format; this payload requires the fixed double-FIFO flag.
  return fel.LaunchUSBTest(t,v,code,serial,true,128,true,false)

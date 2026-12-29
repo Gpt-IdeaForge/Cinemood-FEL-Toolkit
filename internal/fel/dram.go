@@ -6,6 +6,7 @@ import (
  "encoding/binary"
  "fmt"
  "io"
+ "time"
 )
 
 type dramReg struct{addr,mask,value uint32}
@@ -25,7 +26,7 @@ var cpuProfile=[]dramReg{
  {0x01c20000,^uint32(0),0x90001300},{0x01c20028,^uint32(0),0x90041811},
  {0x01c20050,^uint32(0),0x20003},{0x01c20054,^uint32(0),0x2110},{0x01c2015c,^uint32(0),0x81000002},
 }
-func matchDRAM(m *MMIO,profile []dramReg)(bool,error){
+func matchDRAM(m dramRegisters,profile []dramReg)(bool,error){
  for _,r:=range profile{v,e:=m.Read32(r.addr);if e!=nil{return false,e};if v&r.mask!=r.value{return false,nil}}
  return true,nil
 }
@@ -46,35 +47,29 @@ func PrepareDRAM(rw io.ReadWriter,v Version,code []byte,mib int)(string,error){
  if !RAMSizeOK(mib){return "",fmt.Errorf("invalid RAM disk size")}
  if !v.Supported()||v.Scratchpad!=0x7e00||len(code)!=1540||fmt.Sprintf("%x",sha256.Sum256(code))!="8620117b677535a4164ffef92d5aa8a35b9b2f9968a47385330295b99f5f6174"{return "",fmt.Errorf("unrecognized DRAM helper or unsupported A33")}
  m,e:=NewMMIO(rw,v);if e!=nil{return "",e}
- cpu,e:=matchDRAM(m,cpuProfile);if e!=nil{return "",e}
- cold,e:=matchDRAM(m,coldDRAM);if e!=nil{return "",e}
- warm:=false
- // Do not read DRAM controller registers with the gate disabled.
- if !cold{
-  // Register gates first, then controller.
-  warm,e=matchDRAM(m,warmDRAM);if e!=nil{return "",e}
- }
- if e=m.Close();e!=nil{return "",e}
- if !cpu||(!cold&&!warm){return "",fmt.Errorf("unrecognized CPU/DRAM profile; cold power-cycle before retry")}
+ profile,cold,e:=prepareDRAMClocks(m,time.Sleep)
+ closeErr:=m.Close()
+ if e!=nil{if closeErr!=nil{return profile,fmt.Errorf("%v; FEL restore: %w",e,closeErr)};return profile,e}
+ if closeErr!=nil{return profile,closeErr}
  mode:="DRAM already initialized"
  if cold{
   const start=0x2000
-  old,e:=readMemory(rw,start,0x1100);if e!=nil{return "",e}
+  old,e:=readMemory(rw,start,0x1100);if e!=nil{return profile,e}
   image:=make([]byte,0x1100);copy(image,code)
-  if e=writeMemory(rw,start,image);e!=nil{return "",e}
-  got,e:=readMemory(rw,start,0x1100);if e!=nil{return "",e}
-  if !bytes.Equal(image,got){return "",fmt.Errorf("DRAM helper readback mismatch; no execution")}
-  if _,e=execute(rw,start);e!=nil{return "",fmt.Errorf("DRAM helper execution uncertain: %w",e)}
-  raw,e:=readMemory(rw,0x3000,64);if e!=nil{return "",e}
-  if binary.LittleEndian.Uint32(raw)!=0x44524131||binary.LittleEndian.Uint32(raw[60:])!=0x444f4e45{return "",fmt.Errorf("DRAM result marker missing; cold reset required")}
-  if e=writeMemory(rw,start,old);e!=nil{return "",e}
-  got,e=readMemory(rw,start,0x1100);if e!=nil{return "",e}
-  if !bytes.Equal(old,got){return "",fmt.Errorf("DRAM SRAM restoration mismatch")}
-  if binary.LittleEndian.Uint32(raw[4:])!=0||binary.LittleEndian.Uint32(raw[8:])!=8{return "",fmt.Errorf("DRAM training failed, status=%d stage=%d",binary.LittleEndian.Uint32(raw[4:]),binary.LittleEndian.Uint32(raw[8:]))}
-  m,e=NewMMIO(rw,v);if e!=nil{return "",e}
-  warm,e=matchDRAM(m,warmDRAM);if e!=nil{return "",e}
-  if e=m.Close();e!=nil{return "",e}
-  if !warm{return "",fmt.Errorf("DRAM training readback mismatch")}
+  if e=writeMemory(rw,start,image);e!=nil{return profile,e}
+  got,e:=readMemory(rw,start,0x1100);if e!=nil{return profile,e}
+  if !bytes.Equal(image,got){return profile,fmt.Errorf("DRAM helper readback mismatch; no execution")}
+  if _,e=execute(rw,start);e!=nil{return profile,fmt.Errorf("DRAM helper execution uncertain: %w",e)}
+  raw,e:=readMemory(rw,0x3000,64);if e!=nil{return profile,e}
+  if binary.LittleEndian.Uint32(raw)!=0x44524131||binary.LittleEndian.Uint32(raw[60:])!=0x444f4e45{return profile,fmt.Errorf("DRAM result marker missing; cold reset required")}
+  if e=writeMemory(rw,start,old);e!=nil{return profile,e}
+  got,e=readMemory(rw,start,0x1100);if e!=nil{return profile,e}
+  if !bytes.Equal(old,got){return profile,fmt.Errorf("DRAM SRAM restoration mismatch")}
+  if binary.LittleEndian.Uint32(raw[4:])!=0||binary.LittleEndian.Uint32(raw[8:])!=8{return profile,fmt.Errorf("DRAM training failed, status=%d stage=%d",binary.LittleEndian.Uint32(raw[4:]),binary.LittleEndian.Uint32(raw[8:]))}
+  m,e=NewMMIO(rw,v);if e!=nil{return profile,e}
+  warm,e:=matchDRAM(m,warmDRAM);if e!=nil{return profile,e}
+  if e=m.Close();e!=nil{return profile,e}
+  if !warm{return profile,fmt.Errorf("DRAM training readback mismatch")}
   mode="DRAM initialized"
  }
  // Small independent patterns verify RAM, including table storage and both
@@ -83,8 +78,8 @@ func PrepareDRAM(rw io.ReadWriter,v Version,code []byte,mib int)(string,error){
  patterns:=make([][]byte,len(addrs))
  for i,a:=range addrs{
   p:=make([]byte,4096);for j:=0;j<len(p);j+=4{binary.LittleEndian.PutUint32(p[j:],a^uint32(j)*0x9e3779b9)}
-  patterns[i]=p;if e=writeMemory(rw,a,p);e!=nil{return "",e}
+  patterns[i]=p;if e=writeMemory(rw,a,p);e!=nil{return profile,e}
  }
- for i,a:=range addrs{p,e:=readMemory(rw,a,4096);if e!=nil{return "",e};if !bytes.Equal(p,patterns[i]){return "",fmt.Errorf("DRAM memory sample failed at %08X",a)}}
- return fmt.Sprintf("%s; %d MiB boundary/table checks passed",mode,mib),nil
+ for i,a:=range addrs{p,e:=readMemory(rw,a,4096);if e!=nil{return profile,e};if !bytes.Equal(p,patterns[i]){return profile,fmt.Errorf("DRAM memory sample failed at %08X",a)}}
+ return fmt.Sprintf("%s\r\n%s; %d MiB boundary/table checks passed",profile,mode,mib),nil
 }
