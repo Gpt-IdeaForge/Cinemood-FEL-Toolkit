@@ -125,8 +125,8 @@ static unsigned read_pass(uint32_t rca,uint32_t last,uint32_t base,volatile uint
  }*ticks=tick()-t;OUT->fail_lba=0;return 0;
 }
 void sd_main(void){
- uint32_t s=sctlr(),rca=CFG[1],last=CFG[2];unsigned e=21;OUT->stage=1;OUT->pll=PLL;OUT->width=R(WIDTH);
- if(CFG[0]!=SD_CFG_MAGIC||!rca||(rca&0xffffu)||last<SD_TEST_BYTES/512-1||(s&0x1005u)||PLL!=SD_PLL_PROFILE||R(WIDTH)!=1||R(CLKCR)!=0x10000||CCU!=0x8002000eu)goto finish;
+ uint32_t s=sctlr(),rca=CFG[1],last=CFG[2],mode=CFG[3];unsigned e=21;OUT->stage=1;OUT->pll=PLL;OUT->width=R(WIDTH);
+ if(CFG[0]!=SD_CFG_MAGIC||mode>1||!rca||(rca&0xffffu)||last<SD_TEST_BYTES/512-1||(s&0x1005u)||PLL!=SD_PLL_PROFILE||R(WIDTH)!=1||R(CLKCR)!=0x10000||CCU!=0x8002000eu)goto finish;
  OUT->stage=2;if(!clock_set(SD_REF_CLOCK)){e=22;goto cleanup;}
  e=card_ready(rca);if(e)goto cleanup;
  /* Independent PIO reference, no throughput measurement at 24 MHz. */
@@ -153,7 +153,16 @@ void sd_main(void){
  if(!e&&(!guarded(SD_A,SD_REF_BYTES,0x13572468u)||!equal(SD_REF,SD_A,SD_REF_BYTES)))e=29;
  volatile struct sd_trial*t=&OUT->trial[SD_SAMPLE_PHASE];t->clock=SD_FIXED_CLOCK;t->status=e;t->rint=OUT->rint;t->idst=OUT->idst;t->r1=OUT->r1;t->desc=OUT->desc;OUT->tries=1;
  if(e)goto cleanup;
- OUT->mask=1u<<SD_SAMPLE_PHASE;OUT->stage=7;
+ OUT->mask=1u<<SD_SAMPLE_PHASE;
+ /* The terminal MSC path needs the confirmed card left at 50 MHz.
+  * idma() has already disabled DMA, checked the descriptors and CMD13;
+  * the independent PIO reference and guards matched. No long benchmark. */
+ if(mode==1){
+  OUT->crc0=crc(SD_A,512);OUT->crc16=crc(SD_A+16*512,512);
+  if(CCU!=SD_FIXED_CLOCK||R(WIDTH)!=1||R(CLKCR)!=0x10000||(R(DMAC)&0x80)||(R(GCTRL)&0x20)||(R(STATUS)&DATA_BUSY)){e=31;goto cleanup;}
+  OUT->handoff=1;OUT->cleanup=1;e=0;goto finish;
+ }
+ OUT->stage=7;
  fill(SD_A,SD_TEST_BYTES,0x1234abcdu);fill(SD_B,SD_TEST_BYTES,0xfedc5678u);guard(SD_A,SD_TEST_BYTES,0x13572468u);guard(SD_B,SD_TEST_BYTES,0x86427531u);
  e=read_pass(rca,last,SD_A,&OUT->ticks1,&OUT->done1);if(e)goto cleanup;
  OUT->stage=8;e=read_pass(rca,last,SD_B,&OUT->ticks2,&OUT->done2);if(e)goto cleanup;

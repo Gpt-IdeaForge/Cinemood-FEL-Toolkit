@@ -1,10 +1,14 @@
-/* 0.5.5: volatile RAM disk, optional writes, HS double FIFO + DMA IN/OUT. No SD access. */
+/* Shared USB BOT transport. RAM payload retains its existing read/write
+ * backend; the separately linked CFT_SD_MSC payload is strictly read-only. */
 #include "bot.h"
 #include "keyhold.h"
 #include "ramdisk.h"
 #include "cache.h"
 #include "dma_plan.h"
 #include "fifo_layout.h"
+#ifdef CFT_SD_MSC
+#include "sdmedia.h"
+#endif
 #include <stddef.h>
 #define BASE 0x01c19000u
 #define R8(o) (*(volatile uint8_t *)(uintptr_t)(BASE+(o)))
@@ -89,10 +93,21 @@ static unsigned dma_init(void){
  R32(DMA_IRQ)=DMA_CH0;barrier();
  return !(R16(DMA_IRQ)&DMA_CH0);
 }
+static uint32_t media_dma_chunk(const uint8_t*p,uint32_t n){
+#ifdef CFT_SD_MSC
+ if(!p||!sdmedia_dma_ok(p,n))return 0;
+ return dma_chunk((uint32_t)(uintptr_t)p,n,RAM_MIN_BLOCKS,mps);
+#else
+ return p?dma_chunk((uint32_t)(uintptr_t)p,n,disk_blocks,mps):0;
+#endif
+}
 static unsigned dma_begin(const uint8_t*p,uint32_t n,unsigned rx){
  // Validate again at the actual physical address before programming DMA.
- if(dma_active||!p||n!=dma_chunk((uint32_t)(uintptr_t)p,n,disk_blocks,mps)
+ if(dma_active||!p||n!=media_dma_chunk(p,n)
      ||(R32(DMA_CFG)&DMA_START))return 0;
+#ifdef CFT_SD_MSC
+ if(rx)return 0; // compiled SD payload never arms USB OUT DMA
+#endif
  if(rx){
   if(!disk_writable||p!=bot_write_payload(&bot,offset,n))return 0;
   sel(2);unsigned csr=R16(RXCSR);
@@ -113,7 +128,14 @@ static unsigned dma_begin(const uint8_t*p,uint32_t n,unsigned rx){
  R32(DMA_CFG)=DMA_START|config;barrier();
  return 1;
 }
-static void reset_bot(void){bot_init(&bot);if(disk_writable)bot_medium_rw(&bot,(uint8_t*)RAM_BASE,disk_blocks);else bot_medium(&bot,(const uint8_t*)RAM_BASE,disk_blocks);}
+static void reset_bot(void){
+ bot_init(&bot);
+#ifdef CFT_SD_MSC
+ bot_medium_external(&bot,disk_blocks,sdmedia_fault());
+#else
+ if(disk_writable)bot_medium_rw(&bot,(uint8_t*)RAM_BASE,disk_blocks);else bot_medium(&bot,(const uint8_t*)RAM_BASE,disk_blocks);
+#endif
+}
 static void endpoints(void){
  dma_abort();
  mps=(R8(POWER)&0x10)?512:64;
@@ -234,6 +256,9 @@ static void poll_bot(void){
   unsigned n=R16(COUNT);uint8_t c[31];
   if(n!=31){for(unsigned k=0;k<min(n,mps);k++)(void)R8(8);R16(RXCSR)=0;bad();return;}
   get(2,c,31);R16(RXCSR)=0;detach_pending=stop_pending=0;
+#ifdef CFT_SD_MSC
+  bot.unavailable=sdmedia_fault()!=0;
+#endif
   if(bot_plan(&bot,c,31)){bad();return;}
   offset=0;if(bot.stall_out)halt(2,1);
   state=bot.wire?(bot.write_blocks?DATA_OUT:DATA_IN):bot.stall_in?WAIT_CLEAR:CSW;
@@ -264,9 +289,27 @@ static void poll_bot(void){
  sel(1);if(R16(TXCSR)&1)return; // NAK/pending, keep serving endpoint zero
  if(state==DATA_IN){
   if(offset<bot.wire){
+#ifdef CFT_SD_MSC
+   if(bot.read_blocks){
+    uint32_t avail=0;
+    const uint8_t*p=sdmedia_get(bot.read_lba+offset/512u,offset&511u,bot.wire-offset,&avail);
+    if(!p){
+     if(sdmedia_fault()){bot_read_failed(&bot,offset);}
+     return;
+    }
+    uint32_t len=media_dma_chunk(p,avail);
+    if(len){if(R16(TXCSR)&3u)return;if(!dma_begin(p,len,0))bad();return;}
+    unsigned n=min(mps,avail);
+    if(!n){bad();return;}
+    if(!(n&3)&&!((uintptr_t)p&3)){
+     const uint32_t*w=(const uint32_t*)p;for(unsigned k=0;k<n/4;k++)R32(4)=w[k];
+    }else for(unsigned k=0;k<n;k++)R8(4)=p[k];
+    offset+=n;barrier();R16(TXCSR)=TXMODE|1;return;
+   }
+#endif
    if(mps==512){
     const uint8_t*p=bot_payload(&bot,offset,bot.wire-offset);
-    uint32_t len=p?dma_chunk((uint32_t)(uintptr_t)p,bot.wire-offset,disk_blocks,mps):0;
+    uint32_t len=media_dma_chunk(p,bot.wire-offset);
     if(len){if(R16(TXCSR)&3u)return;if(!dma_begin(p,len,0))bad();return;}
    }
    unsigned n=min(mps,bot.wire-offset);
@@ -312,6 +355,9 @@ static unsigned request_fel(void){
 static void return_fel(void){
  R8(POWER)=0;barrier(); // disconnect device USB pull-up
  (void)dma_stop(); // terminal reset even if controller will not stop
+#ifdef CFT_SD_MSC
+ sdmedia_shutdown();
+#endif
  if(keys_enabled){KEY_CTRL=0;KEY_INTC=0;KEY_INTS=0x1fu;
  KEY_INTC=old_key_intc;KEY_CTRL=old_key_ctrl;barrier();}
  disconnect_delay();
@@ -361,7 +407,18 @@ static unsigned host_detached(void){
 }
 void usb_main(void){
  disk_blocks=MMIO32(RAM_CONFIG+4);
- unsigned flags=MMIO32(RAM_CONFIG+36);disk_writable=(flags>>1)&1u;
+ unsigned flags=MMIO32(RAM_CONFIG+36);
+#ifdef CFT_SD_MSC
+ disk_writable=0;
+ if(flags!=1||MMIO32(RAM_CONFIG)!=SD_MSC_MAGIC||disk_blocks<32768||!cache_enable(RAM_MIN_BLOCKS)||!cache_ramdisk_nc(RAM_MIN_BLOCKS)){
+  if(request_fel())return_fel();for(;;){}
+ }
+ R8(POWER)=0;barrier();
+ if(!sdmedia_init(disk_blocks,MMIO32(RAM_CONFIG+8),MMIO32(RAM_CONFIG+32))){
+  if(request_fel())return_fel();for(;;){}
+ }
+#else
+ disk_writable=(flags>>1)&1u;
  if((flags!=1&&flags!=3)||MMIO32(RAM_CONFIG)!=RAM_MAGIC||!ramdisk_size_ok(disk_blocks)||MMIO32(RAM_CONFIG+8)>1||!MMIO32(RAM_CONFIG+32)||!cache_enable(disk_blocks)){
   if(request_fel())return_fel();for(;;){}
  }
@@ -370,6 +427,7 @@ void usb_main(void){
  if(!ramdisk_init((uint8_t*)RAM_BASE,disk_blocks,MMIO32(RAM_CONFIG+8),MMIO32(RAM_CONFIG+32))){if(request_fel())return_fel();for(;;){}}
  if(disk_writable){if(!cache_ramdisk_nc(disk_blocks)){if(request_fel())return_fel();for(;;){}}}
  else cache_publish_ramdisk();
+#endif
  if(!dma_init()){if(request_fel())return_fel();for(;;){}}
  disconnect_delay();
  R16(TXIE)=1;R16(RXIE)=0;R8(IE)=0x27;
@@ -380,6 +438,10 @@ void usb_main(void){
  unsigned exit_pending=0;uint32_t exit_start=0;
  for(;;){
   poll_control();
+#ifdef CFT_SD_MSC
+  sdmedia_poll();
+  if(sdmedia_fatal()){R8(POWER)=0;barrier();if(request_fel())return_fel();for(;;){}}
+#endif
   if(!exit_pending||state!=WAIT_CBW)poll_bot();
   if(!exit_pending&&(ejected||host_detached()||poll_keys()||vbus_lost())){exit_pending=1;exit_start=timer32();}
   // Let an outstanding BOT response finish, do not accept a new CBW.

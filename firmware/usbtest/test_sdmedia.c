@@ -1,0 +1,48 @@
+#include "sdmedia.h"
+#include "bot.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+static void be(uint8_t*p,uint32_t v){p[0]=(uint8_t)(v>>24);p[1]=(uint8_t)(v>>16);p[2]=(uint8_t)(v>>8);p[3]=(uint8_t)v;}
+static uint32_t getbe(const uint8_t*p){return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];}
+static uint32_t le(const uint8_t*p){return ((uint32_t)p[3]<<24)|((uint32_t)p[2]<<16)|((uint32_t)p[1]<<8)|p[0];}
+static void cbw(uint8_t*c,unsigned op,uint32_t n,unsigned in,unsigned len){
+ memset(c,0,31);memcpy(c,"USBC",4);c[4]=42;for(unsigned i=0;i<4;i++){c[8+i]=(uint8_t)n;n>>=8;}c[12]=in?0x80:0;c[14]=(uint8_t)len;c[15]=(uint8_t)op;
+}
+int main(void){
+ /* The two physical banks and descriptors fit the independently tested
+  * 128 MiB DRAM region, do not overlap, and handle end-of-media clipping. */
+ assert(SD_MSC_BUF0>=0x48000000u&&SD_MSC_BUF1+SD_MSC_WINDOW<=0x50000000u);
+ assert(SD_MSC_BUF0+SD_MSC_WINDOW<=SD_MSC_BUF1&&SD_MSC_BUF1+SD_MSC_WINDOW<=SD_DESC);
+ assert(sd_window_start(255)==0&&sd_window_start(256)==256&&sd_window_start(0xffffffffu)==0xffffff00u);
+ assert(sd_window_blocks(1000,768)==232&&sd_window_blocks(1000,1000)==0&&sd_window_blocks(0xffffffffu,0xffffff00u)==255);
+ sd_slot s={768,232,0};assert(!sd_slot_contains(&s,768)&&!sd_slot_bytes(&s,768,0,512));
+ s.ready=1;assert(sd_slot_contains(&s,999)&&!sd_slot_contains(&s,1000));
+ assert(sd_slot_bytes(&s,999,448,512)==64&&sd_slot_bytes(&s,998,0,4096)==1024&&sd_slot_bytes(&s,999,512,512)==0);
+ struct sd_desc d[SD_DESC_MAX];
+ assert(sd_descriptors(d,SD_MSC_BUF0,SD_MSC_WINDOW)==4&&d[3].buf==SD_MSC_BUF0+3*SD_SEG);
+ assert(sd_descriptors(d,SD_MSC_BUF1,512)==1&&d[0].buf==SD_MSC_BUF1);
+ /* Physical 128 GB capacity, sector addressing past 4 GiB, RO sense,
+  * range/overflow rejection and partial read failure are all independent
+  * of a RAM disk pointer or 32-bit byte-address arithmetic. */
+ bot_t b;uint8_t c[31];const uint32_t blocks=242999296;
+ bot_init(&b);bot_medium_external(&b,blocks,0);
+ cbw(c,0x25,8,1,10);assert(!bot_plan(&b,c,31)&&!b.status&&getbe(b.data)==blocks-1);
+ cbw(c,0x9e,32,1,16);c[16]=0x10;be(c+25,32);assert(!bot_plan(&b,c,31)&&!b.status&&getbe(b.data+4)==blocks-1);
+ cbw(c,0x1a,24,1,6);c[17]=0x3f;c[19]=24;assert(!bot_plan(&b,c,31)&&!b.status&&(b.data[2]&0x80));
+ cbw(c,0x28,1024,1,10);be(c+17,blocks-2);c[23]=2;assert(!bot_plan(&b,c,31)&&!b.status&&b.read_lba==blocks-2&&b.wire==1024&&!bot_payload(&b,0,512));
+ bot_read_failed(&b,512);assert(b.status==1&&b.key==3&&b.asc==0x11&&b.stall_in&&b.wire==512&&le(b.csw+8)==512&&b.csw[12]==1);
+ cbw(c,0x03,18,1,6);c[19]=18;assert(!bot_plan(&b,c,31)&&b.data[2]==3&&b.data[12]==0x11);
+ cbw(c,0,0,0,6);assert(!bot_plan(&b,c,31)&&b.status==1&&b.key==2);
+ bot_medium_external(&b,blocks,0);
+ cbw(c,0x28,1024,1,10);be(c+17,blocks-1);c[23]=2;assert(!bot_plan(&b,c,31)&&b.status==1&&b.asc==0x21&&!b.read_blocks);
+ cbw(c,0xa8,512,1,12);be(c+21,0x800000u);assert(!bot_plan(&b,c,31)&&b.status==1&&b.asc==0x24&&!b.read_blocks);
+ cbw(c,0x88,512,1,16);be(c+21,blocks-1);be(c+25,1);assert(!bot_plan(&b,c,31)&&!b.status&&b.read_lba==blocks-1);
+ const unsigned writes[]={0x0a,0x2a,0xaa,0x8a,0x15,0x55,0x04,0x41,0x93,0x42,0x2e,0x8e,0xae,0x48};
+ for(unsigned i=0;i<sizeof(writes)/sizeof(writes[0]);i++){
+  cbw(c,writes[i],512,0,16);assert(!bot_plan(&b,c,31)&&b.status==1&&b.stall_out&&!b.write_blocks&&!bot_write_payload(&b,0,512));
+ }
+ cbw(c,0x2f,0,0,10);assert(!bot_plan(&b,c,31)&&b.status==1);
+ puts("PASS: physical SD capacity, 32-bit LBA, write rejection, partial failure residue, two DMA bank bounds");
+ return 0;
+}

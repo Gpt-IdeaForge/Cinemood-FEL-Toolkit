@@ -36,3 +36,17 @@ func TestRAMHashReference(t *testing.T){
  if got!="1127151F6BAD401B4B6720CDEE04DE8242A4A4A39026C50909D527F1AE79EB23"{t.Fatalf("native PRNG reference mismatch: %s",got)}
  if _,e=RAMSeed("bad");e==nil{t.Fatal("invalid seed accepted")}
 }
+
+func TestSDMSCTerminalOnly(t *testing.T){
+ old:=make([]byte,usbTestSize);code:=bytes.Repeat([]byte{0x42},64)
+ serial:="C4T0123456789ABCDEF";image:=make([]byte,usbTestSize);copy(image,code)
+ binary.LittleEndian.PutUint32(image[0x3000:],0x37434453);binary.LittleEndian.PutUint32(image[0x3004:],242999296);binary.LittleEndian.PutUint32(image[0x3008:],0x13880000)
+ copy(image[0x300c:],serial);binary.LittleEndian.PutUint32(image[0x3020:],0x160890d8);binary.LittleEndian.PutUint32(image[0x3024:],1)
+ v:=Version{SoC:A33,Protocol:1,Scratchpad:0x7e00}
+ m:=&mock{input:bytes.NewReader(bytes.Join([][]byte{readReply(old),writeReply(),readReply(image)},nil))}
+ sent,e:=LaunchSDMSC(m,v,code,serial,242999296,0x13880000,0x160890d8)
+ if !sent||e==nil||!bytes.HasSuffix(m.output.Bytes(),reqBytes(0x102,0x2000,0)){t.Fatalf("terminal SD dispatch: %v %v",sent,e)}
+ m=&mock{input:bytes.NewReader(nil)}
+ if _,e=LaunchSDMSC(m,v,code,serial,0,0x13880000,0);e==nil||m.output.Len()!=0{t.Fatal("zero-capacity SD accepted")}
+ if _,e=LaunchSDMSC(m,v,code,serial,242999296,1,0);e==nil||m.output.Len()!=0{t.Fatal("invalid RCA accepted")}
+}

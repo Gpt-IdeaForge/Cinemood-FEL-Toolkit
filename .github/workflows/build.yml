@@ -45,11 +45,16 @@ jobs:
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/sdidma/test_idma.c -o /tmp/test-sdidma
           /tmp/test-sdidma
           gcc -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -ffreestanding -fsyntax-only firmware/sdidma/idma.c
+      - name: Test physical read-only SD BOT and DMA bank bounds
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/bot.c firmware/usbtest/test_sdmedia.c -o /tmp/test-sdmedia
+          /tmp/test-sdmedia
+          gcc -DCFT_SD_MSC -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -ffreestanding -fsyntax-only firmware/usbtest/device.c firmware/usbtest/sdmedia.c
       - name: Verify tested DRAM initialization helper
         run: |
           base64 -d internal/usbtest/dram_init.b64 > /tmp/dram-init.bin
           echo "8620117b677535a4164ffef92d5aa8a35b9b2f9968a47385330295b99f5f6174  /tmp/dram-init.bin" | sha256sum --check
-      - name: Build ARM SRAM USB RAM disk gadget
+      - name: Build ARM SRAM RAM disk and read-only SD gadgets
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi
@@ -61,6 +66,7 @@ jobs:
           name: usb-test-payload
           path: |
             internal/usbtest/payload.b64
+            internal/usbtest/sdmsc.b64
             internal/usbtest/bulk.b64
             internal/sd/idma.b64
           if-no-files-found: error
@@ -146,4 +152,4 @@ jobs:
           gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Cinemood FEL Toolkit $tag" --prerelease \
-            --notes "Experimental read-only MMC2 IDMA CMD18 at 50 MHz / 4-bit, fixed sample/output phase 3, bounded 24 MHz recovery, native timing and independent integrity checks. No SD write commands or voltage changes. RAM/USB features unchanged from hardware-tested v0.5.5. / Экспериментальная диагностика SD только чтение: MMC2 IDMA CMD18 50 МГц / 4 бита, фиксированные фазы 3/3, восстановление на 24 МГц, нативное время и сравнение данных. Без записи SD и смены напряжения. RAM/USB без изменений с проверенной v0.5.5."
+            --notes "Experimental SD USB Mass Storage read-only: verified 50 MHz 4-bit phase 3/3 handoff, two 128 KiB DMA banks, original RAM disk retained. No SD writes or voltage changes. Hardware validation pending. / Экспериментальный USB Mass Storage SD только чтение: проверка 50 МГц / 4 бита, фазы 3/3, два буфера DMA по 128 КиБ, RAM-диск сохранён. Без записи SD и смены напряжения. Требуется аппаратная проверка."

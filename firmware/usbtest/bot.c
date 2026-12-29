@@ -13,7 +13,13 @@ static void copy(uint8_t*p,const char*s,unsigned n){while(n--)*p++=(uint8_t)*s++
 static unsigned min(unsigned a,unsigned b){return a<b?a:b;}
 static void fail(bot_t*b,uint8_t key,uint8_t asc){b->status=1;b->key=key;b->asc=asc;}
 void bot_init(bot_t*b){zero((uint8_t*)b,sizeof(*b));b->blocks=CFT_DISK_BLOCKS;}
-void bot_medium(bot_t*b,const uint8_t*m,uint32_t blocks){b->medium=m;b->writable=0;b->blocks=blocks;}
+void bot_medium(bot_t*b,const uint8_t*m,uint32_t blocks){b->medium=m;b->writable=0;b->blocks=blocks;b->external=b->unavailable=0;}
+void bot_medium_external(bot_t*b,uint32_t blocks,unsigned unavailable){bot_medium(b,0,blocks);b->external=1;b->unavailable=unavailable!=0;}
+void bot_read_failed(bot_t*b,uint32_t sent){
+ if(sent>b->wire)sent=0;
+ fail(b,3,0x11);b->actual=b->wire=sent;b->read_blocks=0;b->stall_in=sent<b->host;b->unavailable=1;
+ put(b->csw+8,b->host-sent);b->csw[12]=1;
+}
 void bot_medium_rw(bot_t*b,uint8_t*m,uint32_t blocks){bot_medium(b,m,blocks);b->writable=m;}
 uint8_t *bot_write_payload(const bot_t*b,uint32_t off,uint32_t n){
  if(!b->writable||!b->write_blocks||off>b->actual||n>b->actual-off)return 0;
@@ -21,9 +27,11 @@ uint8_t *bot_write_payload(const bot_t*b,uint32_t off,uint32_t n){
 }
 const uint8_t *bot_payload(const bot_t*b,uint32_t off,uint32_t n){if(!b->medium||!b->read_blocks||off>b->actual||n>b->actual-off)return 0;return b->medium+b->read_lba*512u+off;}
 static uint32_t plan_read(bot_t*b,uint32_t high,uint32_t lba,uint32_t blocks){
+ if(b->unavailable){fail(b,2,0x04);return 0;}
  if(!blocks)return 0;
  // Check before multiplying, never wrap the LBA or expose physical memory.
  if(high||lba>=b->blocks||blocks>b->blocks-lba){fail(b,5,0x21);return 0;}
+ if(blocks>UINT32_MAX/CFT_DISK_BLOCK_SIZE){fail(b,5,0x24);return 0;}
  b->read_lba=lba;b->read_blocks=1;
  return blocks*CFT_DISK_BLOCK_SIZE;
 }
@@ -37,6 +45,7 @@ static uint32_t plan_write(bot_t*b,uint32_t high,uint32_t lba,uint32_t blocks){
 uint8_t bot_byte(const bot_t*b,uint32_t offset){
  if(offset>=b->actual)return 0; // metadata padding, never overread
  if(!b->read_blocks)return offset<sizeof(b->data)?b->data[offset]:0;
+ if(b->external)return 0; // external reads must go through the checked SD backend
  if(b->medium)return b->medium[b->read_lba*512u+offset];
  uint32_t lba=b->read_lba+(offset>>9);
  unsigned pos=offset&511u;
@@ -76,7 +85,8 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
    * act on nonzero power condition, NO_FLUSH or a start request. */
   if(!b->host&&(c[19]==0||c[19]==2))b->eject=1;
   break;
- case 0x00:case 0x1e:case 0x35:case 0x91:
+ case 0x00:if(b->unavailable)fail(b,2,0x04);break;
+ case 0x1e:case 0x35:case 0x91:
   // Always ready; no mechanical medium, no dirty cache.
   break;
  case 0x1a:size=mode_sense(b,c,0);break;
@@ -102,6 +112,7 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
  case 0x88: // READ(16), high 32 bits must be zero
   size=plan_read(b,be(c+17),be(c+21),be(c+25));break;
  case 0x2f:case 0x8f: // VERIFY without host comparison: range-check only
+  if(b->external){fail(b,5,0x20);break;} // no false success for real-medium VERIFY
   if(c[16]&6){fail(b,5,0x24);break;}
   (void)plan_read(b,op==0x8f?be(c+17):0,be(c+(op==0x8f?21:17)),op==0x8f?be(c+25):be16(c+22));
   b->read_blocks=0;break;

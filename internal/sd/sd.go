@@ -69,7 +69,11 @@ var fields=[]field{
  {0x01c202c0,gateBit,gateBit},
  {0x01c20090,0xffffffff,0x8002000e},
 }
-func Probe(b Bus)(r Result,err error){
+func Probe(b Bus)(Result,error){return probeMode(b,false)}
+// PrepareMSC only leaves MMC2 enabled after the short verified High Speed
+// handoff. Caller must immediately launch the read-only terminal firmware.
+func PrepareMSC(b Bus)(Result,error){return probeMode(b,true)}
+func probeMode(b Bus,msc bool)(r Result,err error){
  code,e:=base64.StdEncoding.DecodeString(probe);if e!=nil{return r,e}
  var old [7]uint32
  for i,f:=range fields{old[i],e=b.Read32(f.addr);if e!=nil{return r,e}}
@@ -80,7 +84,7 @@ func Probe(b Bus)(r Result,err error){
  // refuses further transfers, including these restores.
  changed:=false
  defer func(){
-  if !changed{return}
+  if !changed||msc&&err==nil&&r.IDMA!=nil&&r.IDMA.Handoff==1&&r.IDMA.Verified{return}
   for _,i:=range []int{5,6,4,0,1,2,3}{
    if x:=b.Write32(fields[i].addr,old[i]);x!=nil{err=fmt.Errorf("MMC2 restore: %w (previous result: %v)",x,err);return}
    got,x:=b.Read32(fields[i].addr)
@@ -117,9 +121,10 @@ func Probe(b Bus)(r Result,err error){
  if v&0x300ff!=0x10000{return r,fmt.Errorf("MMC2 card clock not enabled")}
  time.Sleep(250*time.Millisecond)
  data,e:=b.RunSDProbe(code);if e!=nil{return r,e}
- r,e=parse(data);if e!=nil||r.Status!=0{return r,e}
+ r,e=parse(data);if e!=nil{return r,e};if r.Status!=0{if msc{return r,fmt.Errorf("SD initialization failed: CMD%d status %d",r.Command,r.Status)};return r,nil}
  if extra,ok:=b.(extraBus);ok{
-  e=extend(&r,extra)
+  e=extendMode(&r,extra,msc)
  }
+ if msc&&e==nil&&(r.Status!=0||r.ExtraFailure!=nil||r.IDMA==nil||!r.IDMA.Verified||r.IDMA.Handoff!=1){e=fmt.Errorf("SD handoff not confirmed")}
  return r,e
 }

@@ -53,7 +53,7 @@ struct sd_trial {uint32_t clock,status,rint,idst,r1,desc;};
 struct sd_result {uint32_t magic,status,stage,lastcmd,rint,idst,r1,desc,clock,width,pll,hs,mask,phase,bytes,ticks1,ticks2,crc,crc0,crc16,crc2048,refcrc,cleanup,tries;
  uint8_t check[64],sw[64];struct sd_trial trial[8];
  /* Preserve original failure and expose independent cleanup diagnostics. */
- uint32_t done1,done2,fail_lba,recovery,rec_clock,rec_cmd,rec_irq,rec_r1,rec_status;
+ uint32_t done1,done2,fail_lba,recovery,rec_clock,rec_cmd,rec_irq,rec_r1,rec_status,handoff;
 };
 _Static_assert(sizeof(struct sd_result)<=0x200,"SD result exceeds SRAM slot");
 #endif

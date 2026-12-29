@@ -112,7 +112,8 @@ func firstSectorCRC(r *Result,lba uint32,data []byte)(uint32,error){
  }
  return got,fmt.Errorf("no reference CRC32 for LBA %d",lba)
 }
-func extend(r *Result,b extraBus)error{
+func extend(r *Result,b extraBus)error{return extendMode(r,b,false)}
+func extendMode(r *Result,b extraBus,msc bool)error{
  code,e:=base64.StdEncoding.DecodeString(detailCode);if e!=nil{return e}
  rca:=r.RCA&0xffff0000
  if rca==0{return fmt.Errorf("invalid assigned RCA")}
@@ -135,11 +136,16 @@ func extend(r *Result,b extraBus)error{
  x,_,e:=exec("registers",0,0,0);if e!=nil{return e}
  r.Details=CardDetails{Status:x.cardStatus,StatusValid:x.valid&1!=0,SCRValid:x.valid&2!=0,SSRValid:x.valid&4!=0,SCR:x.scr,SSR:x.ssr}
  if r.ExtraFailure!=nil{return nil}
- if r.Boot.eligible(r.Capacity){
+ if !msc&&r.Boot.eligible(r.Capacity){
   x,_,e=exec("boot0",1,16,r.Boot.Length);if e!=nil{return e}
   if r.ExtraFailure!=nil{return nil}
   if _,e=firstSectorCRC(r,16,x.first[:]);e!=nil{return e}
   r.Boot.verify(x.sum)
+ }
+ if msc{
+  fast,ok:=b.(handoffBus);if !ok||!r.Details.Width4()||r.TransferHz()<24000000{return fmt.Errorf("SD MSC requires SD High Speed and 4-bit bus")}
+  if _,_,e=exec("bus width",2,0,0);e!=nil||r.ExtraFailure!=nil{return e}
+  return runHandoff(r,fast)
  }
  // The only throughput benchmark is 50 MHz, 4-bit High Speed IDMA.
  // The native helper performs a short conservative reference first.

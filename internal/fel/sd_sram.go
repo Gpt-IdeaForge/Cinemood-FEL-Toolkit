@@ -66,7 +66,14 @@ func(m *MMIO) runSDHelper(code,config []byte)(result []byte,elapsed time.Duratio
 // RunSDIDMA uses only the verified SRAM window and a fixed, bounded DRAM
 // workspace preflighted by PrepareDRAM. The helper owns MMC2 temporarily.
 // A missing completion or unconfirmed DMA shutdown poisons the FEL session.
-func(m *MMIO) RunSDIDMA(code []byte,rca,lastLBA uint32)(result []byte,err error){
+func(m *MMIO) RunSDIDMA(code []byte,rca,lastLBA uint32)([]byte,error){
+ return m.runSDIDMA(code,rca,lastLBA,0)
+}
+// RunSDHandoff leaves a verified read-only card selected at 50 MHz on success.
+func(m *MMIO) RunSDHandoff(code []byte,rca,lastLBA uint32)([]byte,error){
+ return m.runSDIDMA(code,rca,lastLBA,1)
+}
+func(m *MMIO) runSDIDMA(code []byte,rca,lastLBA,mode uint32)(result []byte,err error){
  const address uint32=0x2000
  const config=0x2700
  const offset=0x2800
@@ -75,7 +82,7 @@ func(m *MMIO) RunSDIDMA(code []byte,rca,lastLBA uint32)(result []byte,err error)
  if len(code)<32||len(code)>config||rca==0||rca&0xffff!=0||lastLBA<32767{return nil,fmt.Errorf("invalid SD IDMA configuration")}
  old,e:=readMemory(m.rw,address,size);if e!=nil{m.failed=true;return nil,e}
  img:=make([]byte,size);copy(img,code)
- for i,v:=range []uint32{0x36474643,rca,lastLBA}{binary.LittleEndian.PutUint32(img[config+i*4:],v)}
+ for i,v:=range []uint32{0x36474643,rca,lastLBA,mode}{binary.LittleEndian.PutUint32(img[config+i*4:],v)}
  defer func(){
   if m.failed{return}
   e:=writeMemory(m.rw,address,old)

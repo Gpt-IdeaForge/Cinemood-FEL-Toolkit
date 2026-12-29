@@ -20,7 +20,7 @@ var appVersion=buildinfo.Version
 var windowTitle="Cinemood FEL Toolkit v"+appVersion
 const (
  wmDestroy=2;wmClose=0x10;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorEdit=0x133;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
- idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118;idBulk=120;idRunBulk=121;idBulkExit=123;idRAMRO=124
+ idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118;idBulk=120;idRunBulk=121;idBulkExit=123;idRAMRO=124;idRAMRadio=125;idSDRadio=126
 )
 var(
  user=syscall.NewLazyDLL("user32.dll")
@@ -155,8 +155,8 @@ func initUI(){
  button("runbulk",idRunBulk,0,0,1,1)
  button("bulkexit",idBulkExit,0,0,1,1)
  add("bulklog","EDIT",0x00a10844,0,0,0,1,1,font)
- add("ramradio","BUTTON",0x00000004,0,0,0,1,1,font)
- add("sdradio","BUTTON",0x00000004,0,0,0,1,1,font)
+ add("ramradio","BUTTON",0x00010004,idRAMRadio,0,0,1,1,font)
+ add("sdradio","BUTTON",0x00010004,idSDRadio,0,0,1,1,font)
  add("ramro","BUTTON",0x00010003,idRAMRO,0,0,1,1,font)
  add("ramfill","BUTTON",0x00010003,idRAMFill,0,0,1,1,font)
  label("ramlabel",0,0,1,1,font)
@@ -189,8 +189,8 @@ func viewFor(r result) connectionView {
   return bulkView(r)
  case "usbtest":
   v.status=tr("●  Подключён USB-диск","●  USB disk connected")
-  v.detail=r.detail;v.heading=tr("RAM-диск","RAM disk")
-  v.body=tr("Кубик работает как USB Mass Storage. Завершите запись и безопасно извлеките диск; если FEL не появился, удерживайте «Вправо» около 3 секунд. Данные RAM-диска будут потеряны.","The projector is in USB Mass Storage mode. Finish writing and safely eject the disk; if FEL does not appear, hold Right for about 3 seconds. RAM disk data will be lost.")
+  v.detail=r.detail;v.heading="USB Mass Storage"
+  v.body=tr("Кубик работает как USB Mass Storage. Безопасно извлеките диск; если FEL не появился, удерживайте «Вправо» около 3 секунд. Если это RAM-диск, его данные будут потеряны.","The projector is in USB Mass Storage mode. Safely eject the disk; if FEL does not appear, hold Right for about 3 seconds. If this is a RAM disk, its data will be lost.")
  case "usbtest_ejected":
   v.status=tr("○  USB-диск извлечён","○  USB disk ejected")
   v.detail=r.detail;v.heading=tr("Возврат в FEL","Return to FEL")
@@ -576,7 +576,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   return 0
  case wmClose:
   if bulkActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь завершения USB Bulk.","Wait for USB Bulk to finish.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
-  if usbTestActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь подключения RAM-диска.","Wait for the RAM disk dispatch.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
+  if usbTestActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь подключения диска.","Wait for the disk dispatch.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
   if sdActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь окончания диагностики SD.","Wait for the SD diagnostic to finish.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
   if powerKind!=""{
    if powerKind=="monitor"{
@@ -632,13 +632,15 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
    if powerKind=="monitor"{stopMonitor()}else if !operationActive()&&!dirty&&last.state=="ready"&&(page==2||page==3){page=3;queuePower("monitor")}
   case idSD:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=4;sdLast=nil;lastSDLog="";render()}
   case idRunSD:queueSD()
-  case idUSBTest:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=5;resetUSBTest();usbReadOnly=true;render()}
+  case idUSBTest:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=5;resetUSBTest();usbUseSD=false;usbReadOnly=true;render()}
   case idRunUSBTest:queueUSBTest()
   case idBulk:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=6;bulkLines=nil;bulkRendered="";text("bulklog","");render()}
   case idRunBulk:queueBulk(false)
   case idBulkExit:queueBulk(true)
-  case idRAMFill:usbFill=sendCheck();render()
-  case idRAMRO:if page==5&&!dirty&&last.state=="ready"&&!operationActive()&&!usbTestSession{v,_,_:=send.Call(controls["ramro"],0xf0,0,0);usbReadOnly=v==1};render()
+  case idRAMRadio:selectUSBMedium(false)
+  case idSDRadio:selectUSBMedium(true)
+  case idRAMFill:if !usbUseSD&&!operationActive()&&!usbTestSession{usbFill=sendCheck()};render()
+  case idRAMRO:if page==5&&!usbUseSD&&!dirty&&last.state=="ready"&&!operationActive()&&!usbTestSession{v,_,_:=send.Call(controls["ramro"],0xf0,0,0);usbReadOnly=v==1};render()
   case idRAMSize:if wp>>16==1{selectRAMSize()} // CBN_SELCHANGE
   case idPowerOff,idRestart:
    if page==2&&powerKind==""&&!dirty&&last.state=="ready"{

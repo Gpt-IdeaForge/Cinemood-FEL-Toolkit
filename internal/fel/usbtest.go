@@ -14,7 +14,6 @@ const usbTestSize=0x3028
 func LaunchUSBTest(rw io.ReadWriter,v Version,code []byte,serial string,fill bool,mib int,dma,writable bool)(sent bool,err error){
  if (writable&&!dma)||!RAMSizeOK(mib)||!v.Supported()||v.Scratchpad!=0x7e00||len(code)<32||len(code)>0x3000||len(serial)!=19||serial[:3]!="C4T"{return false,fmt.Errorf("invalid A33 SRAM USB test image/serial")}
  for _,c:=range serial[3:]{if !(c>='0'&&c<='9'||c>='A'&&c<='F'){return false,fmt.Errorf("invalid USB test serial")}}
- original,e:=readMemory(rw,usbTestAddress,usbTestSize);if e!=nil{return false,e}
  image:=make([]byte,usbTestSize);copy(image,code)
  binary.LittleEndian.PutUint32(image[0x3000:],0x374d4152)
  binary.LittleEndian.PutUint32(image[0x3004:],uint32(mib)*2048)
@@ -25,6 +24,25 @@ func LaunchUSBTest(rw io.ReadWriter,v Version,code []byte,serial string,fill boo
  seed,_:=RAMSeed(serial)
  binary.LittleEndian.PutUint32(image[0x3020:],seed)
  var flags uint32;if dma{flags|=1};if writable{flags|=2};binary.LittleEndian.PutUint32(image[0x3024:],flags)
+ return launchUSBImage(rw,image)
+}
+
+// LaunchSDMSC has no writable option. The separate payload receives only
+// the verified physical card block count, RCA, expected LBA0 CRC and serial.
+func LaunchSDMSC(rw io.ReadWriter,v Version,code []byte,serial string,blocks,rca,crc0 uint32)(bool,error){
+ if !v.Supported()||v.Scratchpad!=0x7e00||len(code)<32||len(code)>0x3000||len(serial)!=19||serial[:3]!="C4T"||blocks<32768||rca==0||rca&0xffff!=0{return false,fmt.Errorf("invalid A33 read-only SD MSC image/configuration")}
+ for _,c:=range serial[3:]{if !(c>='0'&&c<='9'||c>='A'&&c<='F'){return false,fmt.Errorf("invalid USB session serial")}}
+ image:=make([]byte,usbTestSize);copy(image,code)
+ binary.LittleEndian.PutUint32(image[0x3000:],0x37434453)
+ binary.LittleEndian.PutUint32(image[0x3004:],blocks)
+ binary.LittleEndian.PutUint32(image[0x3008:],rca)
+ copy(image[0x300c:],serial)
+ binary.LittleEndian.PutUint32(image[0x3020:],crc0)
+ binary.LittleEndian.PutUint32(image[0x3024:],1) // no writable bit
+ return launchUSBImage(rw,image)
+}
+func launchUSBImage(rw io.ReadWriter,image []byte)(sent bool,err error){
+ original,e:=readMemory(rw,usbTestAddress,usbTestSize);if e!=nil{return false,e}
  if e=writeMemory(rw,usbTestAddress,image);e!=nil{return false,e}
  got,e:=readMemory(rw,usbTestAddress,usbTestSize);if e!=nil{return false,e}
  if !bytes.Equal(got,image){

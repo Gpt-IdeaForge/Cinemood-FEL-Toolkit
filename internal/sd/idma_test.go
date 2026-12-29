@@ -29,3 +29,14 @@ func TestIDMAFailedPassAndCleanup(t *testing.T){
  r,e=parseIDMA(b);if e!=nil||r.Cleanup!=0||r.Recovery!=4||r.Status!=26||r.RINT!=0xa4{t.Fatalf("%+v %v",r,e)}
  w(107,6);if _,e=parseIDMA(b);e==nil{t.Fatal("unconfirmed cleanup reported as complete")}
 }
+
+func TestSDMSCHandoff(t *testing.T){
+ b:=validIDMA();w:=func(i int,x uint32){binary.LittleEndian.PutUint32(b[i*4:],x)}
+ w(2,6);w(14,0);w(15,0);w(16,0);w(104,0);w(105,0);w(107,0);w(108,0);w(109,0);w(110,0);w(111,0);w(113,1)
+ r,e:=parseIDMAMode(b,true);if e!=nil||r.Handoff!=1||r.Cleanup!=1{t.Fatalf("%+v %v",r,e)}
+ if _,e=parseIDMA(b);e==nil{t.Fatal("diagnostics accepted a terminal handoff")}
+ for _,tc:=range []struct{i int;v uint32}{{113,0},{22,0},{8,0x8140030b},{2,9},{12,0},{18,43},{104,1},{5,0},{1,26}}{
+  bad:=append([]byte(nil),b...);binary.LittleEndian.PutUint32(bad[tc.i*4:],tc.v)
+  if _,e=parseIDMAMode(bad,true);e==nil{t.Fatalf("bad handoff field %d accepted",tc.i)}
+ }
+}
