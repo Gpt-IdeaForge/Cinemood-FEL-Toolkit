@@ -22,7 +22,7 @@ var(
 func bulkLine(s string){if len(bulkLines)>=160{bulkLines=bulkLines[1:]};bulkLines=append(bulkLines,time.Now().Format("15:04:05")+" | "+s)}
 func bulkConnection(inv winusb.Inventory)result{
  if len(inv.Bulk)==0{return result{}}
- if len(inv.Bulk)>1||len(inv.FEL)>0||len(inv.USBTest)>0{return result{state:"multiple",detail:"FEL / MSC / Bulk: multiple devices"}}
+ if len(inv.Bulk)>1||len(inv.FEL)>0||winusb.ConflictingMSC(inv){return result{state:"multiple",detail:"FEL / MSC / Bulk: multiple devices"}}
  d:=inv.Bulk[0];if winusb.BulkSerial(d.Instance)==""{return result{}}
  state:="bulk_ready";if d.Problem!=0||!d.Started||!strings.EqualFold(d.Service,"WinUSB"){state="bulk_driver"}
  return result{state:state,key:d.Instance,driver:d.Service,problem:d.Problem,detail:deviceDetail([]winusb.Device{d})}
@@ -102,7 +102,7 @@ func bulkReport(s string){bulkEvents<-bulkEvent{line:s}}
 func launchBulk(key,serial string)(bool,error){
  code,e:=usbtest.BulkPayload();if e!=nil{return false,e}
  inv,e:=winusb.Scan();if e!=nil{return false,e}
- if len(inv.FEL)!=1||felKey(inv.FEL[0])!=key||len(inv.Bulk)!=0||len(inv.USBTest)!=0{return false,fmt.Errorf("FEL connection changed or another USB device is present")}
+ if len(inv.FEL)!=1||felKey(inv.FEL[0])!=key||len(inv.Bulk)!=0||winusb.ConflictingMSC(inv){return false,fmt.Errorf("FEL connection changed or another USB device is present")}
  t,e:=winusb.OpenExclusive(inv.FEL[0]);if e!=nil{return false,e};defer t.Close()
  v,e:=fel.QueryVersion(t);if e!=nil{return false,e}
  if e=t.SetTimeout(15000);e!=nil{return false,e}
@@ -119,7 +119,7 @@ func launchBulk(key,serial string)(bool,error){
 }
 func runBulk(key string,exit bool)error{
  inv,e:=winusb.Scan();if e!=nil{return e}
- if len(inv.Bulk)!=1||inv.Bulk[0].Instance!=key||len(inv.FEL)!=0||len(inv.USBTest)!=0{return fmt.Errorf("USB Bulk connection changed")}
+ if len(inv.Bulk)!=1||inv.Bulk[0].Instance!=key||len(inv.FEL)!=0||winusb.ConflictingMSC(inv){return fmt.Errorf("USB Bulk connection changed")}
  t,e:=winusb.OpenBulk(inv.Bulk[0]);if e!=nil{return e};defer t.Close()
  if e=t.SetTimeout(12000);e!=nil{return e}
  s,e:=usbbulk.ReadStatus(t);if e!=nil{return e}

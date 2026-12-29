@@ -1,6 +1,6 @@
 package winusb
 
-import "strings"
+import ("strings"; "fmt")
 
 // Classification uses the USB identity and interface evidence, never driver
 // display names alone to identify an Allwinner target.
@@ -33,6 +33,19 @@ type Device struct {
  StatusKnown, Started bool
 }
 type Inventory struct { FEL, ADB, Unknown, USBTest, Bulk []Device }
+// A confirmed ejected PnP node can remain present briefly during FEL
+// re-enumeration. Never ignore a started device or unknown node status.
+func ConfirmedEjectedMSC(d Device)bool{return d.StatusKnown&&!d.Started&&d.Problem==47}
+func ConflictingMSC(inv Inventory)bool{
+ for _,d:=range inv.USBTest{if len(inv.FEL)+len(inv.Bulk)!=1||!ConfirmedEjectedMSC(d){return true}}
+ return false
+}
+func ejectTarget(inv Inventory,instance string)(Device,error){
+ if USBTestSerial(instance)==""||len(inv.USBTest)!=1||len(inv.FEL)!=0||len(inv.Bulk)!=0{return Device{},fmt.Errorf("no unique Cinemood USB disk selected")}
+ d:=inv.USBTest[0]
+ if !strings.EqualFold(d.Instance,instance)||!d.StatusKnown||!d.Started||d.Problem!=0||!strings.EqualFold(d.Service,"USBSTOR"){return Device{},fmt.Errorf("selected Cinemood USB disk is no longer active")}
+ return d,nil
+}
 type usbEvidence struct {
  instance, name, class, classGUID string
  hardware, compatible []string

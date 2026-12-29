@@ -96,3 +96,20 @@ func TestBulkConnection(t *testing.T){
  d.Service="";d.Problem=28
  if r:=bulkConnection(winusb.Inventory{Bulk:[]winusb.Device{d}});r.state!="bulk_driver"{t.Fatal(r)}
 }
+
+func TestMSCLaunchDisposition(t *testing.T){
+ for _,c:=range []struct{sent,retry bool;want string}{{false,false,"blocked"},{false,true,"retry"},{true,false,"wait"},{true,true,"wait"}}{
+  if got:=mscLaunchDisposition(c.sent,c.retry);got!=c.want{t.Fatalf("%+v got %s",c,got)}
+ }
+}
+func TestMSCEjectEligibilityAndStaleNode(t *testing.T){
+ d:=winusb.Device{Instance:"USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF",Service:"USBSTOR",Started:true,StatusKnown:true}
+ r:=mscConnection(winusb.Inventory{USBTest:[]winusb.Device{d}})
+ if !mscEjectAllowed(r,"")||!mscEjectAllowed(r,"C4T0123456789ABCDEF")||mscEjectAllowed(r,"C4T1111111111111111"){t.Fatal("MSC eject must target the exact session")}
+ d.Started=false;d.Problem=47
+ inv:=winusb.Inventory{USBTest:[]winusb.Device{d},FEL:[]winusb.Device{{}}}
+ if r:=mscConnection(inv);r.state!=""{t.Fatalf("stale ejected node hides FEL: %+v",r)}
+ d.StatusKnown=false;inv.USBTest[0]=d
+ if r:=mscConnection(inv);r.state!="multiple"{t.Fatal("unconfirmed node ignored")}
+ if mscEjectAllowed(result{state:"ready",key:d.Instance,driver:"USBSTOR"},""){t.Fatal("eject allowed in FEL")}
+}

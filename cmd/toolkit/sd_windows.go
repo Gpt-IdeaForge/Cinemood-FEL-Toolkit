@@ -27,7 +27,7 @@ var(
  sdLast *sdEvent
  lastSDLog string
 )
-func operationActive()bool{return powerKind!=""||sdActive||usbTestActive||bulkActive}
+func operationActive()bool{return powerKind!=""||sdActive||usbTestActive||bulkActive||mscEjectActive}
 func queueSD(){
  if page!=4||dirty||last.state!="ready"||operationActive(){return}
  sdActive=true;sdStarted=false;sdLast=nil;lastSDLog=""
@@ -90,6 +90,7 @@ func sdBody()string{
  if sdLast==nil{return tr("Проверка SDHC/SDXC: информация, три сектора, boot0, многоблочное чтение IDMA 50 МГц.\r\nСодержимое карты и настройки PMIC не меняются.","SDHC/SDXC test: card information, three sectors, boot0, multiblock IDMA read at 50 MHz.\r\nCard contents and PMIC settings are unchanged.")}
  r:=sdLast.report
  if sdLast.err!=nil{return tr("Ошибка диагностики. Подробности в журнале ниже.","Diagnostic error. See the journal below.")}
+ if sd.NoCardResponse(r.Command,r.Status,r.RINT){return tr("SD-карта не отвечает. Проверьте наличие карты. FEL работает; можно повторить проверку.","SD card did not respond. Check the card. FEL is available; retry the test.")}
  if r.Status!=0{return fmt.Sprintf(tr("Проверка прервана: CMD%d. Прочитано секторов: %d / 3.","Test stopped: CMD%d. Sectors read: %d / 3."),r.Command,len(r.Sectors))}
  summary:=fmt.Sprintf(tr("%s · %.2f ГБ · %d / 3 тестовых секторов","%s · %.2f GB · %d / 3 test sectors"),r.Product(),float64(r.Capacity)/1e9,len(r.Sectors))
  if r.ExtraFailure!=nil||r.SpeedMismatch||r.Boot.Checked&&!r.Boot.Valid||r.IDMA!=nil&&r.IDMA.Status!=0{return summary+"\r\n"+tr("Расширенная проверка завершилась с предупреждением.","Extended test completed with a warning.")}
@@ -150,6 +151,7 @@ func formatSDLog()string{
   formatExtended(&b,r)
   if r.Status!=0&&r.Command==17{fmt.Fprintf(&b,tr("LBA %d: получено %d/512 байт, не подтверждено\r\n","LBA %d: received %d/512 bytes, not verified\r\n"),r.LastLBA,r.Received)}
  }
+ if e.err==nil&&sd.NoCardResponse(r.Command,r.Status,r.RINT){b.WriteString(tr("SD-карта не отвечает (CMD8). FEL остаётся доступен.\r\n","SD card did not respond (CMD8). FEL remains available.\r\n"))}
  if e.err==nil&&r.Status!=0{b.WriteString(tr("Ошибка не доказывает физическую неисправность SD.\r\n","This error does not prove a physical SD failure.\r\n"))}
  b.WriteString(tr("Команды записи на SD не отправлялись.","No SD write commands were sent."))
  return b.String()

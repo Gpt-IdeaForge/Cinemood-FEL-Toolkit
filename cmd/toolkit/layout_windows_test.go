@@ -91,3 +91,13 @@ func TestSeparateToolScreens(t *testing.T){
   }
  }
 }
+
+func TestMSCEjectButtonLayout(t *testing.T){
+ for _,dpi:=range []int{96,120,144,192,240,288}{
+  u:=func(n int)int{return units(n,dpi)}
+  for _,tool:=range []int{1,5}{
+   s:=layoutSpec{width:u(650),height:u(560),dpi:dpi,statusHeight:u(24),detailHeight:u(38),titleHeight:u(22),bodyHeight:u(95),operations:tool==5,tool:tool,log:tool==5,msc:tool==1}
+   checkLayout(t,s);if p:=makeLayout(s)["mscexit"];p.w<u(250){t.Fatalf("eject button too narrow: %+v",p)}
+  }
+ }
+}

@@ -2,6 +2,7 @@ package sd
 
 import (
  "encoding/binary"
+ "fmt"
  "testing"
 )
 func resultImage()[]byte{
@@ -28,14 +29,15 @@ func TestParsePartialAndInvalid(t *testing.T){
  if _,e=parse(b);e==nil{t.Fatal("invalid count accepted")}
  if _,e=parse(b[:32]);e==nil{t.Fatal("truncated result accepted")}
 }
-type fakeBus struct{regs map[uint32]uint32;writes int;ran bool}
+type fakeBus struct{regs map[uint32]uint32;writes int;ran bool;image []byte;failRestore bool}
 func(b *fakeBus)Read32(a uint32)(uint32,error){return b.regs[a],nil}
 func(b *fakeBus)Write32(a,v uint32)error{
+ if b.ran&&b.failRestore{return fmt.Errorf("restore failed")}
  b.writes++;b.regs[a]=v
  if a==base||a==base+0x18{b.regs[a]=0}
  return nil
 }
-func(b *fakeBus)RunSDProbe([]byte)([]byte,error){b.ran=true;return resultImage(),nil}
+func(b *fakeBus)RunSDProbe([]byte)([]byte,error){b.ran=true;if b.image!=nil{return b.image,nil};return resultImage(),nil}
 func TestControllerRestore(t *testing.T){
  b:=&fakeBus{regs:map[uint32]uint32{fields[0].addr:0x77777777,fields[1].addr:0x77777777}}
  if r,e:=Probe(b);e!=nil||len(r.Sectors)!=3||!b.ran{t.Fatalf("%+v %v",r,e)}
@@ -44,4 +46,20 @@ func TestControllerRestore(t *testing.T){
 func TestActiveControllerRejected(t *testing.T){
  b:=&fakeBus{regs:map[uint32]uint32{fields[4].addr:gateBit}}
  if _,e:=Probe(b);e==nil||b.writes!=0||b.ran{t.Fatal("active controller modified")}
+}
+
+func TestNoCardFailureAndRestore(t *testing.T){
+ image:=make([]byte,0x700)
+ for off,v:=range map[int]uint32{0:magic,4:3,8:8,32:0x100}{binary.LittleEndian.PutUint32(image[off:],v)}
+ for _,fail:=range []bool{false,true}{
+  b:=&fakeBus{regs:map[uint32]uint32{fields[0].addr:0x77777777,fields[1].addr:0x77777777},image:image,failRestore:fail}
+  _,e:=PrepareMSC(b)
+  init,ok:=e.(*InitFailure)
+  if fail{if e==nil||ok{t.Fatalf("failed restore treated as recoverable: %v",e)};continue}
+  if !ok||!NoCardResponse(init.Command,init.Status,init.RINT){t.Fatalf("no card not classified: %v",e)}
+  for i,f:=range fields{want:=uint32(0);if i<2{want=0x77777777};if b.regs[f.addr]!=want{t.Fatalf("register %x not restored",f.addr)}}
+ }
+ b:=&fakeBus{regs:map[uint32]uint32{fields[0].addr:0x77777777,fields[1].addr:0x77777777},image:image}
+ if v,e:=Probe(b);e!=nil||!NoCardResponse(v.Command,v.Status,v.RINT){t.Fatalf("diagnostics should return card status without transport failure: %+v %v",v,e)}
+ if NoCardResponse(17,3,0x100)||NoCardResponse(8,3,0x80)||NoCardResponse(8,0,0){t.Fatal("wrongly diagnosed no response")}
 }

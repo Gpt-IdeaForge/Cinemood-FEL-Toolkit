@@ -11,7 +11,7 @@ import(
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/usbtest"
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/winusb"
 )
-type usbTestEvent struct{sent bool; err error; at time.Time; rtc uint32; rtcKnown bool; dram,benchHash,largeHash,sdInfo string; sdBlocks uint32}
+type usbTestEvent struct{sent,retry bool; noCard bool; err error; at time.Time; rtc uint32; rtcKnown bool; dram,benchHash,largeHash,sdInfo string; sdBlocks uint32}
 var(
  usbTestActive,usbTestStarted,usbTestSession bool
  usbTestSerial,usbTestKey,usbTestLastLine,usbTestRendered string
@@ -19,6 +19,8 @@ var(
  usbTestWait,usbMSCInactiveSince time.Time
  usbTestEvents=make(chan usbTestEvent,1)
  usbTestLines []string
+ usbTestFailure string
+ usbTestNoCard,usbTestBlocked bool
  usbUseSD,usbSessionSD bool
  usbSessionBlocks uint32
  usbFill=true
@@ -32,6 +34,7 @@ func resetUSBTest(){
  usbTestActive=false;usbTestStarted=false;usbTestSession=false;usbTestSeen=false;usbSessionMiB=0;usbSessionReadOnly=true;usbSessionSD=false;usbSessionBlocks=0
  usbTestSerial="";usbTestKey="";usbTestLastLine="";usbTestRendered="";usbTestLines=nil
  usbTestWait=time.Time{};usbMSCInactiveSince=time.Time{}
+ usbTestFailure="";usbTestNoCard=false;usbTestBlocked=false
 }
 func usbTestLine(s string){
  if len(usbTestLines)>=100{usbTestLines=usbTestLines[1:]}
@@ -44,6 +47,9 @@ func recordUSBTest(r result){
  if line!=usbTestLastLine{usbTestLastLine=line;usbTestLine(line)}
 }
 func usbTestBody()string{
+ if mscEjectActive||mscEjectWaiting||mscEjectNotice!=""{return mscEjectBody()}
+ if usbTestNoCard&&last.state=="ready"&&!dirty{return tr("SD-карта не отвечает. Проверьте её наличие и подключение. Можно выбрать RAM-диск или повторить проверку без перезапуска программы.","SD card did not respond. Check the card and connection. Choose RAM disk or retry without restarting the application.")}
+ if usbTestFailure!=""{if !usbTestBlocked&&last.state!="ready"{return tr("Не удалось инициализировать SD-карту. Проверяем доступность FEL…","SD initialization failed. Checking FEL availability…")};return usbTestFailure}
  if usbTestActive{if usbSessionSD{return tr("Проверка SD: 50 МГц, IDMA и подготовка USB. Не отключайте кабель.","Checking SD: 50 MHz, IDMA and preparing USB. Do not disconnect the cable.")};return tr("Подготовка DRAM и USB. Не отключайте кабель.","Preparing DRAM and USB. Do not disconnect the cable.")}
  if usbTestSession{
   if last.state=="usbtest"&&usbSessionSD{mode:=tr("чтение и запись, write-back","read/write, write-back");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("Windows обнаружила USBSTOR. SD-карта %.2f ГБ (%s). Завершите операции, безопасно извлеките диск, затем при необходимости удерживайте «Вправо».","Windows detected USBSTOR. SD card %.2f GB (%s). Finish all operations, safely eject, then hold Right if needed."),float64(usbSessionBlocks)*512/1e9,mode)}
@@ -68,7 +74,7 @@ func queueUSBTest(){
  ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(prompt))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
  if ans!=6||generation!=g||dirty||last.state!="ready"||last.key!=key{return}
  serial,e:=usbtest.Serial();if e!=nil{usbTestLine(e.Error());render();return}
- resetUSBTest();usbTestSerial=serial;usbTestKey=key;usbTestGeneration=g
+ resetUSBTest();mscEjectNotice="";usbTestSerial=serial;usbTestKey=key;usbTestGeneration=g
  usbTestActive=true;usbSessionMiB=mib;usbSessionReadOnly=ro;usbSessionSD=useSD
  access:="RW";if ro{access="RO"}
  if useSD{usbTestLine(fmt.Sprintf("USB 2.0 HS-capable / SD %s / MMC2 IDMA 50 MHz 4-bit, phase 3/3 / read 2 x 128 KiB / %s",access,serial));if !ro{usbTestLine("Write-back: 2 x 1 MiB / USB DMA OUT + MMC2 IDMA / FUA and flush supported")}}else{
@@ -92,7 +98,7 @@ func runUSBTest(key,serial string,fill bool,mib int,ro,useSD bool)(out usbTestEv
  if fill{var e error;out.benchHash,out.largeHash,e=fel.RAMTestHashes(serial,mib);if e!=nil{out.err=e;return}}
  var code []byte;var e error;if useSD{code,e=usbtest.SDPayload()}else{code,e=usbtest.Payload()};if e!=nil{out.err=e;return}
  inv,e:=winusb.Scan();if e!=nil{out.err=e;return}
- if len(inv.FEL)!=1||felKey(inv.FEL[0])!=key||len(inv.USBTest)!=0||len(inv.Bulk)!=0{out.err=fmt.Errorf("FEL connection changed or another USB test device is present");return}
+ if len(inv.FEL)!=1||felKey(inv.FEL[0])!=key||winusb.ConflictingMSC(inv)||len(inv.Bulk)!=0{out.err=fmt.Errorf("FEL connection changed or another USB test device is present");return}
  t,e:=winusb.OpenExclusive(inv.FEL[0]);if e!=nil{out.err=e;return};defer t.Close()
  v,e:=fel.QueryVersion(t);if e!=nil{out.err=e;return}
  if e=t.SetTimeout(15000);e!=nil{out.err=e;return}
@@ -115,7 +121,19 @@ func runUSBTest(key,serial string,fill bool,mib int,ro,useSD bool)(out usbTestEv
   report,probeErr:=sd.PrepareMSC(m)
   closeErr=m.Close()
   if report.Capacity!=0{out.sdInfo=fmt.Sprintf("SD %s | CID %X | %d x 512",report.Product(),report.CID,report.Capacity/512)}
-  if probeErr!=nil{out.err=probeErr;if closeErr!=nil{out.err=fmt.Errorf("%v; FEL restore: %w",probeErr,closeErr)};return}
+  if probeErr!=nil{
+   out.err=probeErr
+   if closeErr!=nil{out.err=fmt.Errorf("%v; FEL restore: %w",probeErr,closeErr);return}
+   // A card-level probe failure is different from an interrupted USB
+   // transaction. The exact controller registers and SRAM were restored.
+   // Use a fresh VERSION response before allowing another operation.
+   if failure,ok:=probeErr.(*sd.InitFailure);ok{
+    out.noCard=sd.NoCardResponse(failure.Command,failure.Status,failure.RINT)
+    if e=t.SetTimeout(3000);e==nil{var current fel.Version;current,e=fel.QueryVersion(t);if e==nil&&current==v&&current.Supported(){out.retry=true;return};if e==nil{e=fmt.Errorf("FEL version changed")}}
+    out.err=fmt.Errorf("%v; FEL recheck: %w",probeErr,e)
+   }
+   return
+  }
   if closeErr!=nil{out.err=closeErr;return}
   if report.IDMA==nil||!report.IDMA.Verified||report.IDMA.Handoff!=1||report.Capacity/512>=1<<32||len(report.Sectors)!=3{
    out.err=fmt.Errorf("SD handoff unconfirmed; reconnect");return
@@ -136,7 +154,7 @@ func handleUSBTest(){
  case ev:=<-usbTestEvents:
   usbTestActive=false;usbTestStarted=false;usbTestSession=ev.sent
   if ev.rtcKnown{
-   if ev.rtc==0||ev.rtc==0x5aa5a55a{usbTestLine(fmt.Sprintf("RTC GP2 0x%08X | Right-key FEL return enabled (451 fresh samples)",ev.rtc))}else{usbTestLine(fmt.Sprintf("RTC GP2 0x%08X | Right-key return disabled: existing boot flag",ev.rtc))}
+   if ev.rtc==0||ev.rtc==0x5aa5a55a{usbTestLine(fmt.Sprintf("RTC GP2 0x%08X | Right-key return eligible after MSC starts",ev.rtc))}else{usbTestLine(fmt.Sprintf("RTC GP2 0x%08X | Right-key return disabled: existing boot flag",ev.rtc))}
   }
   if ev.dram!=""{usbTestLine(ev.dram)}
   if ev.sdInfo!=""{usbTestLine(ev.sdInfo)};usbSessionBlocks=ev.sdBlocks
@@ -145,13 +163,29 @@ func handleUSBTest(){
    if ev.benchHash!=""{usbTestLine("Expected SHA-256 benchmark.bin: "+ev.benchHash);usbTestLine("Expected SHA-256 largefile.bin: "+ev.largeHash)}
   }
   if ev.err!=nil{usbTestLine(ev.err.Error())}
-  if !ev.sent{usbTestLine("Dispatch unconfirmed; reconnect in FEL before retrying");lastError=usbTestKey}
-  // Always allow the old FEL interface to disappear before starting a scan.
-  usbTestWait=time.Now().Add(3*time.Second)
-  last=result{state:"usbtest_wait"};dirty=false
+  switch mscLaunchDisposition(ev.sent,ev.retry){
+  case "wait":
+   usbTestWait=time.Now().Add(3*time.Second)
+   last=result{state:"usbtest_wait"};dirty=false
+  case "retry":
+   usbTestWait=time.Time{};lastError="";usbTestNoCard=ev.noCard
+   if ev.noCard{usbTestLine(tr("SD-карта не отвечает (CMD8). Проверьте карту.","SD card did not respond (CMD8). Check the card."))}
+   usbTestLine(tr("Mass Storage не запускался; регистры и SRAM восстановлены, FEL подтверждён.","Mass Storage was not launched; registers and SRAM restored, FEL verified."))
+   usbTestFailure=tr("Не удалось инициализировать SD-карту. FEL работает; можно повторить проверку или выбрать RAM-диск.","SD initialization failed. FEL is available; retry or select RAM disk.")
+   last=result{};dirty=true;startScan(false)
+  default:
+   usbTestWait=time.Time{};lastError=usbTestKey;usbTestBlocked=true
+   usbTestLine(tr("Запуск не подтверждён. Переподключите кубик перед дальнейшими операциями.","Launch not confirmed. Reconnect before further operations."))
+   detail:="";if ev.err!=nil{detail=ev.err.Error()}
+   usbTestFailure=tr("Не удалось запустить Mass Storage. Переподключите кубик перед дальнейшими операциями.","Mass Storage launch failed. Reconnect the projector before further operations.")
+   last=result{state:"error",key:usbTestKey,detail:detail,driver:"WinUSB"};dirty=false
+  }
   render()
  default:
  }
+}
+func mscLaunchDisposition(sent,retry bool)string{
+ if sent{return "wait"};if retry{return "retry"};return "blocked"
 }
 func renderUSBTest(){
  visible("usbtestlog",page==5)
@@ -159,7 +193,7 @@ func renderUSBTest(){
  if page==5{
   text("ramradio",tr("RAM-диск","RAM disk"));text("sdradio",tr("SD-карта","SD card"))
   text("ramlabel",tr("Размер:","Size:"));text("ramfill",tr("Заполнить RAM-диск данными","Populate RAM disk with data"));text("ramro",tr("Только чтение","Read-only"))
-  idle:=last.state=="ready"&&!dirty&&!operationActive()&&!usbTestSession
+  idle:=last.state=="ready"&&!dirty&&!operationActive()&&!usbTestSession&&!mscEjectWaiting
   useSD:=usbUseSD;if usbTestActive||usbTestSession{useSD=usbSessionSD}
   enabled("ramradio",idle);enabled("sdradio",idle);enabled("ramsize",idle&&!useSD);enabled("ramro",idle)
   enabled("ramfill",idle&&!useSD);enabled("ramlabel",!useSD)
@@ -184,7 +218,8 @@ func mscReturnToStart(session,seen bool,state string)bool{
  return seen&&state!="usbtest"&&state!="usbtest_wait"&&state!="scanerror"
 }
 func updateMSCPage(r result){
- if page!=5||!usbTestSession{return}
+ if r.state=="ready"&&usbTestBlocked{usbTestBlocked=false;usbTestFailure="";usbTestNoCard=false}
+ if page!=5||!usbTestSession||mscEjectWaiting{return}
  if r.state=="usbtest"{usbTestSeen=true}
  if mscReturnToStart(usbTestSession,usbTestSeen,r.state){
   resetUSBTest();usbReadOnly=true;page=1
@@ -198,5 +233,5 @@ func selectRAMSize(){
 
 func selectUSBMedium(useSD bool){
  if page!=5||operationActive()||usbTestSession||dirty||last.state!="ready"{return}
- if usbUseSD!=useSD{usbReadOnly=true};usbUseSD=useSD;render()
+ if usbUseSD!=useSD{usbReadOnly=true;usbTestFailure="";usbTestNoCard=false;usbTestBlocked=false};usbUseSD=useSD;render()
 }

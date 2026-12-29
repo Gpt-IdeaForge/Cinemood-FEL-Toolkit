@@ -20,7 +20,7 @@ var appVersion=buildinfo.Version
 var windowTitle="Cinemood FEL Toolkit v"+appVersion
 const (
  wmDestroy=2;wmClose=0x10;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorEdit=0x133;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
- idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118;idBulk=120;idRunBulk=121;idBulkExit=123;idRAMRO=124;idRAMRadio=125;idSDRadio=126
+ idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118;idBulk=120;idRunBulk=121;idBulkExit=123;idRAMRO=124;idRAMRadio=125;idSDRadio=126;idMSCExit=127
 )
 var(
  user=syscall.NewLazyDLL("user32.dll")
@@ -151,6 +151,7 @@ func initUI(){
  button("runsd",idRunSD,0,0,1,1)
  button("usbtest",idUSBTest,0,0,1,1)
  button("runusbtest",idRunUSBTest,0,0,1,1)
+ button("mscexit",idMSCExit,0,0,1,1)
  button("bulk",idBulk,0,0,1,1)
  button("runbulk",idRunBulk,0,0,1,1)
  button("bulkexit",idBulkExit,0,0,1,1)
@@ -314,8 +315,8 @@ func render(){
  enabled("back",!operationActive()&&(page!=5||!usbTestSession||ready))
  for _,name:=range []string{"poweroff","restart","sd","usbtest"}{visible(name,page==2)}
  visible("monitor",page==2||page==3);visible("runsd",page==4)
- visible("runusbtest",page==5);text("usbtest","USB Mass Storage");text("runusbtest",tr("Подключить диск","Connect disk"))
- enabled("usbtest",ready&&!operationActive());enabled("runusbtest",ready&&!operationActive())
+ visible("runusbtest",page==5);visible("mscexit",page==5||page==1&&(r.state=="usbtest"||mscEjectActive||mscEjectWaiting));text("mscexit",tr("Извлечь и вернуться в FEL","Eject and return to FEL"));if mscEjectActive||mscEjectWaiting{text("mscexit",tr("Завершаем…","Finishing…"))};enabled("mscexit",(page==1||page==5)&&!dirty&&!operationActive()&&!mscEjectWaiting&&mscEjectAllowed(r,usbTestSerial));text("usbtest","USB Mass Storage");text("runusbtest",tr("Подключить диск","Connect disk"))
+ enabled("usbtest",ready&&!operationActive());enabled("runusbtest",ready&&!operationActive()&&!mscEjectWaiting&&!usbTestSession)
  text("monitor",tr("Мониторинг питания","Power monitoring"))
  if page==3{text("monitor",tr("Начать мониторинг","Start monitoring"))};if powerKind=="monitor"{text("monitor",tr("Остановить мониторинг","Stop monitoring"))}
  text("sd",tr("Диагностика SD-карты","SD card diagnostics"))
@@ -333,6 +334,7 @@ func render(){
  if dirty&&(busy||operationActive()){r=result{}}
  if rebootPending{r=result{state:"adb_connecting"}}else if time.Now().Before(transitionUntil)&&(r.state==""||r.state=="none"||strings.HasPrefix(r.state,"adb")){r=result{state:"transition"}}
  v:=viewFor(r)
+ if page==1&&(mscEjectActive||mscEjectWaiting||(mscEjectNotice!=""&&(r.state=="usbtest"||r.state=="usbtest_ejected"||r.state=="usbtest_lost"||r.state=="usbtest_wait"||r.state=="none"))){v.body=mscEjectBody()}
  if page>1{
   switch page{
   case 2:
@@ -428,13 +430,13 @@ func adbConnection(usb []winusb.Device,server []adbserver.Device)result{
 // A live MSC identity is independent of the GUI's launch serial. Never use
 // stale USB nodes or permit FEL commands when more than one target is present.
 func mscConnection(inv winusb.Inventory)result{
- if len(inv.USBTest)==0{return result{}}
+ if len(inv.USBTest)==0||!winusb.ConflictingMSC(inv){return result{}}
  if len(inv.USBTest)>1||len(inv.FEL)>0{return result{state:"multiple",detail:"FEL / MSC: multiple devices"}}
  d:=inv.USBTest[0]
  if winusb.USBTestSerial(d.Instance)==""{return result{}}
  state:="usbtest"
- if d.Problem==47{state="usbtest_ejected"}else if d.Problem!=0||!d.Started||!strings.EqualFold(d.Service,"USBSTOR"){state="usbtest_wait"}
- return result{state:state,detail:deviceDetail([]winusb.Device{d}),driver:d.Service,problem:d.Problem}
+ if winusb.ConfirmedEjectedMSC(d){state="usbtest_ejected"}else if !d.StatusKnown||d.Problem!=0||!d.Started||!strings.EqualFold(d.Service,"USBSTOR"){state="usbtest_wait"}
+ return result{state:state,key:d.Instance,detail:deviceDetail([]winusb.Device{d}),driver:d.Service,problem:d.Problem}
 }
 func scan(blocked string)result{
  inv,e:=winusb.Scan()
@@ -502,7 +504,7 @@ func startScan(force bool){
  if operationActive()||time.Now().Before(usbTestWait){return}
  if busy{if force{dirty=true};return}
  busy=true
- if force{lastError="";dirty=true}
+ if force{dirty=true}
  block:=lastError
  g:=generation
  go func(){
@@ -514,6 +516,7 @@ func tick(){
  handlePowerEvents()
  handleSDEvents()
  handleUSBTest()
+ handleMSCEject()
  handleBulk()
  select{
  case r:=<-rebootResults:
@@ -532,15 +535,17 @@ func tick(){
  case r:=<-results:
   busy=false
   if r.generation!=generation{if powerKind!=""&&!powerStarted{powerKind="";powerStopping=false};if sdActive&&!sdStarted{sdActive=false};startScan(true);return}
-  if r.state=="blocked"&&r.key==last.key{r=last}
-  if r.state=="error"{lastError=r.key}else if r.state!="blocked"&&r.key!=lastError{lastError=""}
-  if r.state=="none"&&(usbTestSeen||last.state=="usbtest"||last.state=="usbtest_ejected"||last.state=="usbtest_lost"){r.state="usbtest_lost"}
+  if r.state=="blocked"&&r.key==last.key&&last.state=="error"{r=last}
+  if r.state=="blocked"{r.state="error";r.detail=tr("Предыдущий обмен не подтверждён. Переподключите кубик.","Previous transaction was not confirmed. Reconnect the projector.")}
+  if r.state=="error"{lastError=r.key}else if r.state!="blocked"&&r.state!="scanerror"&&r.state!="multiple"&&r.key!=lastError{lastError=""}
+  if r.state=="none"&&(mscEjectWaiting||usbTestSeen||last.state=="usbtest"||last.state=="usbtest_ejected"||last.state=="usbtest_lost"){r.state="usbtest_lost"}
   if usbTestSeen&&r.state=="usbtest_wait"&&r.detail!=""{
    if usbMSCInactiveSince.IsZero(){usbMSCInactiveSince=time.Now()}else if time.Since(usbMSCInactiveSince)>=2*time.Second{r.state="usbtest_lost"}
   }else{usbMSCInactiveSince=time.Time{}}
   last=r
   if page==1&&(r.state=="bulk_ready"||r.state=="bulk_driver"){page=6}
   recordUSBTest(r)
+  observeMSCEject(r)
   updateMSCPage(r)
   lastCompleted=time.Now()
   if dirty{dirty=false}
@@ -576,6 +581,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   return 0
  case wmClose:
   if bulkActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь завершения USB Bulk.","Wait for USB Bulk to finish.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
+  if mscEjectActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь ответа Windows на безопасное извлечение.","Wait for the Windows safe removal request.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
   if usbTestActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь подключения диска.","Wait for the disk dispatch.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
   if sdActive{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Дождитесь окончания диагностики SD.","Wait for the SD diagnostic to finish.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x30);return 0}
   if powerKind!=""{
@@ -591,9 +597,9 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   tick();return 0
  case wmDeviceChange:
   // Invalidate immediately and let the next scan verify the current connection.
-  generation++;lastError="";dirty=true;advancePending=false
+  generation++;dirty=true;advancePending=false
   if page==6{if bulkActive&&!bulkStarted{bulkActive=false;bulkLine("Cancelled: USB connection changed")};if bulkActive{render();return 0};last=result{state:"bulk_wait"};render();if !busy{startScan(true)};return 0}
-  if page==5{if usbTestActive&&!usbTestStarted{usbTestActive=false;usbTestLine("Cancelled: USB connection changed")};if usbTestActive{render();return 0};last=result{state:"usbtest_wait"};render();if !busy{startScan(true)};return 0}
+  if page==5{if usbTestActive&&!usbTestStarted{usbTestActive=false;usbTestLine("Cancelled: USB connection changed")};if usbTestActive||mscEjectActive{render();return 0};if last.state!="error"&&last.state!="blocked"{last=result{state:"usbtest_wait"}};render();if !busy{startScan(true)};return 0}
   if sdActive{if sdStarted{render();return 0};sdActive=false}
   if powerKind!=""{
    if !powerStarted{powerKind="";powerStopping=false}else{
@@ -632,8 +638,9 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
    if powerKind=="monitor"{stopMonitor()}else if !operationActive()&&!dirty&&last.state=="ready"&&(page==2||page==3){page=3;queuePower("monitor")}
   case idSD:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=4;sdLast=nil;lastSDLog="";render()}
   case idRunSD:queueSD()
-  case idUSBTest:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=5;resetUSBTest();usbUseSD=false;usbReadOnly=true;render()}
+  case idUSBTest:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=5;resetUSBTest();mscEjectNotice="";usbUseSD=false;usbReadOnly=true;render()}
   case idRunUSBTest:queueUSBTest()
+  case idMSCExit:queueMSCEject()
   case idBulk:if page==2&&!operationActive()&&!dirty&&last.state=="ready"{page=6;bulkLines=nil;bulkRendered="";text("bulklog","");render()}
   case idRunBulk:queueBulk(false)
   case idBulkExit:queueBulk(true)
@@ -650,7 +657,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
     answer,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(prompt))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
     if answer==6&&g==generation&&key==last.key{queuePower(kind)}
    }
-  case idBack:if !operationActive()&&(page!=5||!usbTestSession||last.state=="ready"&&!dirty){if page==5{resetUSBTest()};if page>2&&last.state=="ready"&&!dirty{page=2}else{page=1};render()}
+  case idBack:if !operationActive()&&(page!=5||!usbTestSession||last.state=="ready"&&!dirty){if page==5{resetUSBTest();mscEjectNotice=""};if page>2&&last.state=="ready"&&!dirty{page=2}else{page=1};render()}
   }
   return 0
  case wmDrawItem:

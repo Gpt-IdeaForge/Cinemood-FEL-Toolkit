@@ -88,7 +88,7 @@ type uiRect struct{x,y,w,h int}
 type layoutSpec struct{
  width,height,dpi int
  statusHeight,detailHeight,titleHeight,bodyHeight int
- operations,adb,link,log bool
+ operations,adb,link,log,msc bool
  tool int // 0 legacy test/connection, 2 dashboard, 3 monitor, 4 SD
 }
 func units(n,dpi int)int{return (n*dpi+48)/96}
@@ -141,7 +141,7 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   y+=u(28)
   put("ramro",m,y,u(140),u(24));put("ramfill",m+u(150),y,u(275),u(24))
   y+=u(28)+u(5)
-  put("runusbtest",m,y,min(content,u(218)),u(32));y+=u(32)+u(12)
+  bw:=(content-gap)/2;put("runusbtest",m,y,bw,u(32));put("mscexit",m+bw+gap,y,content-bw-gap,u(32));y+=u(32)+u(12)
  }else if s.tool==6{
   bw:=(content-gap)/2;put("runbulk",m,y,bw,u(32));put("bulkexit",m+bw+gap,y,content-bw-gap,u(32));y+=u(32)+u(12)
  }else if s.tool==3||s.tool==4{
@@ -154,6 +154,8 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   put("poweroff",m+bw+gap,y,bw,u(32))
   put("restart",m+2*(bw+gap),y,content-2*(bw+gap),u(32))
   y+=u(32)+u(12)
+ }else if s.msc{
+  put("mscexit",m,y,min(content,u(275)),u(32));y+=u(32)+u(8)
  }else if s.adb{
   put("reboot",m,y,u(218),u(32))
   y+=u(32)+u(8)
@@ -206,7 +208,7 @@ func layoutUI(){
   detailHeight:measure(dc,font,v.detail,inner),
   titleHeight:measure(dc,titleFont,v.heading,inner),
   bodyHeight:measure(dc,font,v.body,inner),
-  operations:page>1,tool:page,adb:v.adbAction,link:v.linkURL!="",log:renderedLog}
+  operations:page>1,tool:page,adb:v.adbAction,link:v.linkURL!="",log:renderedLog,msc:page==1&&(last.state=="usbtest"||mscEjectActive||mscEjectWaiting)}
  releaseDC.Call(mainWindow,dc)
  plan:=makeLayout(s)
  for name,r:=range plan{

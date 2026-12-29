@@ -37,6 +37,17 @@ type Result struct{
  ExtraFailure *ExtraFailure
  SpeedMismatch bool
 }
+// InitFailure is a completed read-only probe with a card-level failure.
+// probeMode returns this concrete type only if MMC2/pin restoration succeeded;
+// restoration failures replace it with a different error. Callers must also
+// close/verify the SRAM helper and confirm the FEL session before retrying.
+type InitFailure struct{ Command, Status, RINT uint32 }
+func (e *InitFailure) Error()string{return fmt.Sprintf("SD initialization failed: CMD%d status %d RINT 0x%08X",e.Command,e.Status,e.RINT)}
+// CMD8 may return a controller response timeout when the slot is empty.
+// Do not claim physical absence: an unresponsive/incompatible card is possible.
+func NoCardResponse(command,status,rint uint32)bool{
+ return command==8&&(status==2||(status==3&&rint&0x102!=0))
+}
 func parse(b []byte)(Result,error){
  var r Result
  if len(b)!=0x700{return r,fmt.Errorf("invalid SD result length")}
@@ -121,7 +132,7 @@ func probeMode(b Bus,msc bool)(r Result,err error){
  if v&0x300ff!=0x10000{return r,fmt.Errorf("MMC2 card clock not enabled")}
  time.Sleep(250*time.Millisecond)
  data,e:=b.RunSDProbe(code);if e!=nil{return r,e}
- r,e=parse(data);if e!=nil{return r,e};if r.Status!=0{if msc{return r,fmt.Errorf("SD initialization failed: CMD%d status %d",r.Command,r.Status)};return r,nil}
+ r,e=parse(data);if e!=nil{return r,e};if r.Status!=0{if msc{return r,&InitFailure{Command:r.Command,Status:r.Status,RINT:r.RINT}};return r,nil}
  if extra,ok:=b.(extraBus);ok{
   e=extendMode(&r,extra,msc)
  }

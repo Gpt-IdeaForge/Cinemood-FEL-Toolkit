@@ -31,3 +31,20 @@ func TestBulkIdentity(t *testing.T){
  if BulkSerial(good)==""||classify(usbEvidence{instance:good,problem:28})!="bulk"{t.Fatal("Bulk interface not recognized without driver")}
  if BulkSerial("USB\\VID_1209&PID_0002\\OTHER")!=""||BulkSerial("USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF")!=""{t.Fatal("unrelated device classified as Bulk")}
 }
+
+func TestMSCEjectTargetAndFELReturn(t *testing.T){
+ d:=Device{Instance:"USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF",Service:"USBSTOR",Started:true,StatusKnown:true}
+ inv:=Inventory{USBTest:[]Device{d}}
+ if got,e:=ejectTarget(inv,d.Instance);e!=nil||got.Instance!=d.Instance{t.Fatalf("target %+v %v",got,e)}
+ for _,bad:=range []Inventory{{},{USBTest:[]Device{d,d}},{USBTest:[]Device{d},FEL:[]Device{{}}},{USBTest:[]Device{d},Bulk:[]Device{{}}}}{
+  if _,e:=ejectTarget(bad,d.Instance);e==nil{t.Fatal("ambiguous eject accepted")}
+ }
+ if _,e:=ejectTarget(inv,"USB\\VID_1209&PID_0001\\C4T1111111111111111");e==nil{t.Fatal("wrong serial accepted")}
+ inv.FEL=[]Device{{}}
+ if !ConflictingMSC(inv){t.Fatal("active MSC mistaken for stale node")}
+ d.Problem=47;d.Started=false;inv.USBTest=[]Device{d}
+ if !ConfirmedEjectedMSC(d)||ConflictingMSC(inv){t.Fatal("confirmed ejected node blocks FEL")}
+ if _,e:=ejectTarget(Inventory{USBTest:[]Device{d}},d.Instance);e==nil{t.Fatal("inactive device ejected again")}
+ d.StatusKnown=false;inv.USBTest=[]Device{d}
+ if !ConflictingMSC(inv){t.Fatal("unconfirmed node ignored")}
+}
