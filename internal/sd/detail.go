@@ -26,15 +26,6 @@ type BootInfo struct{
  Present,Checked,Valid bool
  Length,Stored,Calculated uint32
 }
-type Speed struct{
- Hz,Width,Bytes uint32
- Elapsed time.Duration
- Sum,FirstCRC uint32
-}
-func(s Speed) KBps()float64{
- if s.Elapsed<=0{return 0}
- return float64(s.Bytes)/1000/s.Elapsed.Seconds()
-}
 type ExtraFailure struct{
  Stage string
  Status,Command,IRQ,Response,Blocks uint32
@@ -121,7 +112,7 @@ func firstSectorCRC(r *Result,lba uint32,data []byte)(uint32,error){
  }
  return got,fmt.Errorf("no reference CRC32 for LBA %d",lba)
 }
-func extend(r *Result,b extraBus,changeClock func(uint32)error)error{
+func extend(r *Result,b extraBus)error{
  code,e:=base64.StdEncoding.DecodeString(detailCode);if e!=nil{return e}
  rca:=r.RCA&0xffff0000
  if rca==0{return fmt.Errorf("invalid assigned RCA")}
@@ -150,32 +141,11 @@ func extend(r *Result,b extraBus,changeClock func(uint32)error)error{
   if _,e=firstSectorCRC(r,16,x.first[:]);e!=nil{return e}
   r.Boot.verify(x.sum)
  }
- benchmark:=func(hz,width,n uint32)error{
-  if uint64(n)>r.Capacity{return fmt.Errorf("benchmark outside advertised capacity")}
-  x,t,e:=exec("benchmark",1,0,n);if e!=nil{return e}
-  if r.ExtraFailure!=nil{return nil}
-  crc,e:=firstSectorCRC(r,0,x.first[:]);if e!=nil{return e}
-  if e=checkSpeedTiming(hz,width,n,t);e!=nil{return e}
-  r.Speeds=append(r.Speeds,Speed{Hz:hz,Width:width,Bytes:n,Elapsed:t,Sum:x.sum,FirstCRC:crc})
-  return nil
- }
- // First one-bit low-speed baseline. The test only returns length and sum,
- // so these results do not represent bulk USB image transfer throughput.
- if e=benchmark(400000,1,128*1024);e!=nil||r.ExtraFailure!=nil{return e}
- width:=uint32(1)
- if r.Details.Width4()&&r.TransferHz()>=12000000{
+ // The only throughput benchmark is 50 MHz, 4-bit High Speed IDMA.
+ // The native helper performs a short conservative reference first.
+ if fast,ok:=b.(idmaBus);ok&&r.Details.Width4()&&r.TransferHz()>=24000000{
   if _,_,e=exec("bus width",2,0,0);e!=nil||r.ExtraFailure!=nil{return e}
-  width=4
- }
- for _,hz:=range []uint32{12000000,24000000}{
-  if r.TransferHz()<hz{continue}
-  if e=changeClock(hz);e!=nil{return e}
-  if e=benchmark(hz,width,1024*1024);e!=nil||r.ExtraFailure!=nil{return e}
- }
- // Equal ranges at 12 and 24 MHz should have equal checksums.
- if len(r.Speeds)>=3{
-  a,b:=r.Speeds[len(r.Speeds)-2],r.Speeds[len(r.Speeds)-1]
-  r.SpeedMismatch=a.Bytes==b.Bytes&&a.Sum!=b.Sum
+  return runIDMA(r,fast)
  }
  return nil
 }

@@ -47,15 +47,12 @@ func(m *extMock)RunSDExtra(code []byte,mode,rca,lba,length uint32)([]byte,time.D
  return b,3*time.Second,nil
 }
 func TestExtendOrderAndStopOnFailure(t *testing.T){
- r:=benchmarkMockResult()
- m:=&extMock{}
- var clocks []uint32
- if e:=extend(&r,m,func(hz uint32)error{clocks=append(clocks,hz);return nil});e!=nil{t.Fatal(e)}
- if len(r.Speeds)!=3||len(clocks)!=2||clocks[0]!=12000000||clocks[1]!=24000000||r.Speeds[0].Width!=1||r.Speeds[2].Width!=4||len(m.calls)!=5||r.SpeedMismatch{t.Fatalf("%+v %v %v",r,clocks,m.calls)}
- r=benchmarkMockResult()
- m=&extMock{failAt:2}
- if e:=extend(&r,m,func(uint32)error{t.Fatal("changed clock after failure");return nil});e!=nil{t.Fatal(e)}
- if r.ExtraFailure==nil||r.ExtraFailure.Status!=11||len(m.calls)!=2||len(r.Speeds)!=0{t.Fatalf("failed to stop: %+v",r)}
+ r:=benchmarkMockResult();m:=&extMock{}
+ if e:=extend(&r,m);e!=nil{t.Fatal(e)}
+ if len(m.calls)!=1||m.calls[0][0]!=0||r.IDMA!=nil||!r.Details.Width4(){t.Fatalf("%+v %v",r,m.calls)}
+ r=benchmarkMockResult();m=&extMock{failAt:1}
+ if e:=extend(&r,m);e!=nil{t.Fatal(e)}
+ if r.ExtraFailure==nil||r.ExtraFailure.Status!=11||len(m.calls)!=1{t.Fatalf("failed to stop: %+v",r)}
 }
 
 func benchmarkMockResult()Result{
@@ -68,8 +65,4 @@ func TestRejectImpossibleSpeedOrChangedData(t *testing.T){
  }
  if e:=checkSpeedTiming(400000,1,128*1024,3*time.Second);e!=nil{t.Fatal(e)}
  if e:=checkSpeedTiming(24000000,4,1024*1024,150*time.Millisecond);e!=nil{t.Fatal(e)}
- for _,m:=range []*extMock{{fast:true},{corrupt:true}}{
-  r:=benchmarkMockResult()
-  if e:=extend(&r,m,func(uint32)error{t.Fatal("changed clock after rejected result");return nil});e==nil||len(r.Speeds)!=0{t.Fatalf("accepted invalid test: %+v",r)}
- }
 }

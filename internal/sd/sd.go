@@ -33,7 +33,7 @@ type Result struct{
  Sectors []Sector
  Details CardDetails
  Boot BootInfo
- Speeds []Speed
+ IDMA *IDMAResult
  ExtraFailure *ExtraFailure
  SpeedMismatch bool
 }
@@ -119,21 +119,7 @@ func Probe(b Bus)(r Result,err error){
  data,e:=b.RunSDProbe(code);if e!=nil{return r,e}
  r,e=parse(data);if e!=nil||r.Status!=0{return r,e}
  if extra,ok:=b.(extraBus);ok{
-  changeClock:=func(hz uint32)error{
-   var value uint32
-   switch hz{case 12000000:value=0x80000001;case 24000000:value=0x80000000;default:return fmt.Errorf("unsupported test clock")}
-   if e:=wr(4,0);e!=nil{return e}
-   if e:=update();e!=nil{return e}
-   if e:=b.Write32(fields[6].addr,value);e!=nil{return e}
-   got,e:=b.Read32(fields[6].addr);if e!=nil{return e}
-   if got!=value{return fmt.Errorf("MMC2 clock readback mismatch")}
-   if e=wr(4,0x10000);e!=nil{return e}
-   if e=update();e!=nil{return e}
-   got,e=b.Read32(base+4);if e!=nil{return e}
-   if got&0x300ff!=0x10000{return fmt.Errorf("MMC2 clock update failed")}
-   return nil
-  }
-  e=extend(&r,extra,changeClock)
+  e=extend(&r,extra)
  }
  return r,e
 }

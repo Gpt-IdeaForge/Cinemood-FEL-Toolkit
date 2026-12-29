@@ -8,6 +8,7 @@ import (
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/fel"
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/power"
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/sd"
+ "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/usbtest"
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/winusb"
 )
 
@@ -16,6 +17,7 @@ type sdEvent struct{
  err error
  blocked bool
  started,finished time.Time
+ dram string
 }
 var(
  sdActive,sdStarted bool
@@ -51,12 +53,19 @@ func runSD(key string)(out sdEvent){
  v,e:=fel.QueryVersion(t)
  if e!=nil{out.err=e;out.blocked=true;return}
  if !v.Supported(){out.err=fmt.Errorf("unsupported SoC or FEL protocol");return}
+ if e=t.SetTimeout(90000);e!=nil{out.err=e;return}
+ // Do not touch MMC2 until the existing, hardware-tested DRAM preflight
+ // has succeeded. Restore the first MMIO helper before PrepareDRAM.
  m,e:=fel.NewMMIO(t,v)
  if e!=nil{out.err=e;out.blocked=true;return}
+ p,e:=power.Open(m);if e==nil{e=p.CheckSDRail()};if e==nil{e=p.CheckDRAMRail()}
+ closeErr:=m.Close()
+ if closeErr!=nil{out.err=closeErr;out.blocked=true;return}
+ if e!=nil{out.err=e;return}
+ init,e:=usbtest.DRAMInit();if e!=nil{out.err=e;return}
+ out.dram,e=fel.PrepareDRAM(t,v,init,128);if e!=nil{out.err=e;out.blocked=true;return}
+ m,e=fel.NewMMIO(t,v);if e!=nil{out.err=e;out.blocked=true;return}
  defer func(){if e:=m.Close();e!=nil{out.blocked=true;out.err=fmt.Errorf("FEL restore: %w (previous result: %v)",e,out.err)}}()
- p,e:=power.Open(m);if e!=nil{out.err=e;return}
- if e=p.CheckSDRail();e!=nil{out.err=e;return}
- if e=t.SetTimeout(30000);e!=nil{out.err=e;return}
  out.report,out.err=sd.Probe(m)
  if out.err!=nil{out.blocked=true}
  // Restore normal short USB timeouts after the bounded native helper.
@@ -77,16 +86,14 @@ func handleSDEvents(){
  }
 }
 func sdBody()string{
- if sdActive{return tr("Читаем параметры карты, проверяем загрузчик и скорость…\r\nНе отключайте USB. Операция выполняется только на чтение.","Reading card information, checking bootloader and speed…\r\nDo not unplug USB. This is a read-only operation.")}
- if sdLast==nil{return tr("Проверка SDHC/SDXC: информация, три сектора, boot0, скорость чтения.\r\nСодержимое карты и настройки PMIC не меняются.","SDHC/SDXC test: card information, three sectors, boot0, read speed.\r\nCard contents and PMIC settings are unchanged.")}
+ if sdActive{return tr("Читаем параметры карты, проверяем загрузчик и MMC2 IDMA 50 МГц…\r\nНе отключайте USB. Операция выполняется только на чтение.","Reading card information, checking bootloader and MMC2 IDMA at 50 MHz…\r\nDo not unplug USB. This is a read-only operation.")}
+ if sdLast==nil{return tr("Проверка SDHC/SDXC: информация, три сектора, boot0, многоблочное чтение IDMA 50 МГц.\r\nСодержимое карты и настройки PMIC не меняются.","SDHC/SDXC test: card information, three sectors, boot0, multiblock IDMA read at 50 MHz.\r\nCard contents and PMIC settings are unchanged.")}
  r:=sdLast.report
  if sdLast.err!=nil{return tr("Ошибка диагностики. Подробности в журнале ниже.","Diagnostic error. See the journal below.")}
  if r.Status!=0{return fmt.Sprintf(tr("Проверка прервана: CMD%d. Прочитано секторов: %d / 3.","Test stopped: CMD%d. Sectors read: %d / 3."),r.Command,len(r.Sectors))}
  summary:=fmt.Sprintf(tr("%s · %.2f ГБ · %d / 3 тестовых секторов","%s · %.2f GB · %d / 3 test sectors"),r.Product(),float64(r.Capacity)/1e9,len(r.Sectors))
- if r.ExtraFailure!=nil||r.SpeedMismatch||r.Boot.Checked&&!r.Boot.Valid{return summary+"\r\n"+tr("Расширенная проверка завершилась с предупреждением.","Extended test completed with a warning.")}
- var best float64
- for _,speed:=range r.Speeds{if speed.KBps()>best{best=speed.KBps()}}
- if best>0{return summary+"\r\n"+fmt.Sprintf(tr("Максимальная измеренная скорость чтения: %.2f МБ/с","Maximum measured read speed: %.2f MB/s"),best/1000)}
+ if r.ExtraFailure!=nil||r.SpeedMismatch||r.Boot.Checked&&!r.Boot.Valid||r.IDMA!=nil&&r.IDMA.Status!=0{return summary+"\r\n"+tr("Расширенная проверка завершилась с предупреждением.","Extended test completed with a warning.")}
+ if x:=r.IDMA;x!=nil&&x.Verified{return summary+"\r\n"+fmt.Sprintf(tr("MMC2 IDMA 50 МГц: %.2f / %.2f МБ/с · данные совпадают","MMC2 IDMA 50 MHz: %.2f / %.2f MB/s · data matches"),x.Rate(x.Ticks1),x.Rate(x.Ticks2))}
  return summary+"\r\n"+tr("Это выборочная проверка.","This is a sample check.")
 }
 func sdStatus(code uint32)string{
@@ -106,6 +113,18 @@ func sdStatus(code uint32)string{
  case 12:return tr("Тайм-аут завершения передачи","Data completion timeout")
  case 13:return tr("Ошибка IRQ при передаче данных","Data IRQ error")
  case 14:return tr("Некорректные параметры чтения","Invalid read parameters")
+ case 21:return tr("Не подтверждён профиль MMC2/DRAM","MMC2/DRAM preflight not confirmed")
+ case 22:return tr("Ошибка настройки тактирования","Clock configuration failed")
+ case 23:return tr("Ошибка команды или тайм-аут","Command error or timeout")
+ case 24:return tr("Ошибка R1 или карта не готова","R1 error or card not ready")
+ case 25:return tr("Тайм-аут PIO","PIO timeout")
+ case 26:return tr("Ошибка данных контроллера","Controller data error")
+ case 27:return tr("Ошибка IDMA или тайм-аут","IDMA error or timeout")
+ case 28:return tr("Не подтверждены дескрипторы IDMA","IDMA descriptors not confirmed")
+ case 29:return tr("Несовпадение данных или защитной области","Data or guard mismatch")
+ case 30:return tr("SD High Speed не подтверждён","SD High Speed not confirmed")
+ case 31:return tr("Не подтверждено восстановление","Recovery not confirmed")
+ case 32:return tr("Не найдена рабочая фаза 50 МГц","No working 50 MHz phase")
  }
  return tr("Неизвестный результат","Unknown result")
 }
@@ -114,6 +133,7 @@ func formatSDLog()string{
  e:=sdLast;r:=e.report
  var b strings.Builder
  fmt.Fprintf(&b,"%s — %s | %.1f s\r\n",e.started.Format("15:04:05"),e.finished.Format("15:04:05"),e.finished.Sub(e.started).Seconds())
+ if e.dram!=""{fmt.Fprintf(&b,"%s\r\n",e.dram)}
  if e.err!=nil{
   fmt.Fprintf(&b,"%s: %v\r\n",tr("Ошибка","Error"),e.err)
   if e.blocked{b.WriteString(tr("Переподключите кубик перед дальнейшими операциями.\r\n","Reconnect the projector before further operations.\r\n"))}
@@ -183,19 +203,32 @@ func formatExtended(b *strings.Builder,r sd.Result){
    line("Вычисленная сумма: %08X — %s","Calculated sum: %08X — %s",r.Boot.Calculated,check)
   }else{line("Сумма не проверена (длина вне безопасного диапазона или прерван тест).","Checksum not checked (length outside safe range or test stopped).")}
  }else if len(r.Sectors)>=2{line("eGON.BT0 на LBA 16 не найден.","eGON.BT0 not found at LBA 16.")}
- if len(r.Speeds)>0{
-  line("\r\nСкорость чтения (CMD17, PIO, начиная с LBA 0)","\r\nRead speed (CMD17, PIO, starting at LBA 0)")
-  for _,s:=range r.Speeds{
-   line("%.3f МГц | %d бит | %d КиБ | %.3f с | %.1f КБ/с (%.3f МБ/с) | SUM %08X | CRC32 LBA 0: %08X","%.3f MHz | %d bit | %d KiB | %.3f s | %.1f KB/s (%.3f MB/s) | SUM %08X | CRC32 LBA 0: %08X",float64(s.Hz)/1e6,s.Width,s.Bytes/1024,s.Elapsed.Seconds(),s.KBps(),s.KBps()/1000,s.Sum,s.FirstCRC)
-  }
-  line("Время от FEL EXEC до получения подтверждённого результата; включает обмен USB, без передачи всего массива в ПК.","Time from FEL EXEC to verified completion; includes USB overhead, without transferring the full data array to PC.")
-  if r.SpeedMismatch{line("ВНИМАНИЕ: суммы одинаковых диапазонов при разных частотах различаются.","WARNING: sums differ for the same range at different clock rates.")}
- }
+ if x:=r.IDMA;x!=nil{
+  line("\r\nMMC2 IDMA — SD High Speed 50 МГц / 4 бита","\r\nMMC2 IDMA — SD High Speed 50 MHz / 4 bits")
+  line("PLL %08X | CCU %08X | WIDTH reg %d | HS %d","PLL %08X | CCU %08X | WIDTH reg %d | HS %d",x.PLL,x.Clock,x.Width,x.HS)
+  line("SD High Speed SDR: номинальный предел 25 МБ/с; UHS 1,8 В не тестируется.","SD High Speed SDR: nominal ceiling 25 MB/s; 1.8 V UHS is not tested.")
+  line("CMD6 CHECK: %X","CMD6 CHECK: %X",x.Check)
+  line("CMD6 SWITCH: %X","CMD6 SWITCH: %X",x.Switch)
+  line("Эталон: CMD17 PIO, 128 КиБ, 24 МГц; CRC32 LBA0 %08X","Reference: CMD17 PIO, 128 KiB, 24 MHz; CRC32 LBA0 %08X",x.RefCRC)
+  line("Фазы выборки (выходная фаза 3, 128 КиБ CMD18 IDMA):","Sample phases (output phase 3, 128 KiB CMD18 IDMA):")
+  for i,t:=range x.Trials{if t.Clock!=0{line("  Sample %d | CCU %08X | status %d | RINT %08X | IDST %08X | R1 %08X | DES %08X","  Sample %d | CCU %08X | status %d | RINT %08X | IDST %08X | R1 %08X | DES %08X",i,t.Clock,t.Status,t.RINT,t.IDST,t.R1,t.Descriptor)}}
+  line("Маска успешных фаз: %02X | проверено %d/8","Successful phase mask: %02X | tested %d/8",x.Mask,x.Tries)
+  if x.Verified{
+   line("Выбрана фаза %d. CMD18, блоки по 1 МиБ, LBA 0, два прохода по 16 МиБ:","Selected phase %d. CMD18, 1 MiB chunks, LBA 0, two 16 MiB passes:",x.Phase)
+   line("  1: %.3f с | %.2f МБ/с","  1: %.3f s | %.2f MB/s",float64(x.Ticks1)/24e6,x.Rate(x.Ticks1))
+   line("  2: %.3f с | %.2f МБ/с","  2: %.3f s | %.2f MB/s",float64(x.Ticks2)/24e6,x.Rate(x.Ticks2))
+   line("PASS: сравнение всех байтов двух буферов, эталона PIO и защитных областей.","PASS: whole-buffer comparison, PIO reference and guard regions.")
+   line("CRC32 16 МиБ: %08X | LBA0 %08X | LBA16 %08X | LBA2048 %08X","CRC32 16 MiB: %08X | LBA0 %08X | LBA16 %08X | LBA2048 %08X",x.CRC,x.CRC0,x.CRC16,x.CRC2048)
+   line("Нативное время 24 МГц: включая запуск/завершение CMD18, без USB и проверки данных.","Native 24 MHz timer: includes CMD18 setup/completion, excludes USB and data verification.")
+  }else if r.SpeedMismatch{line("ОШИБКА: CRC32 тестовых секторов не совпадает. Скорость не подтверждена.","ERROR: sample-sector CRC32 mismatch. Speed unverified.")}
+  line("Итог IDMA: stage %d | status %d | CMD%d | RINT %08X | IDST %08X | R1 %08X | DES %08X | cleanup %d","IDMA result: stage %d | status %d | CMD%d | RINT %08X | IDST %08X | R1 %08X | DES %08X | cleanup %d",x.Stage,x.Status,x.LastCmd,x.RINT,x.IDST,x.R1,x.Descriptor,x.Cleanup)
+  if x.Status!=0{line("Причина: %s","Reason: %s",sdStatus(x.Status))}
+ }else if r.ExtraFailure==nil&&r.Status==0{line("50 МГц IDMA пропущен: требуется поддержка 4-битной шины и SD High Speed.","50 MHz IDMA skipped: requires 4-bit bus and SD High Speed support.")}
  if f:=r.ExtraFailure;f!=nil{
   stage:=f.Stage
   switch stage{case "registers":stage=tr("регистры","registers");case "boot0":stage=tr("boot0","boot0");case "bus width":stage=tr("ширина шины","bus width");case "benchmark":stage=tr("скорость чтения","read speed")}
   line("\r\nРасширенный тест остановлен (%s): %s","\r\nExtended test stopped (%s): %s",stage,sdStatus(f.Status))
   line("CMD%d | Status %d | R1 %08X | IRQ %08X | blocks %d","CMD%d | Status %d | R1 %08X | IRQ %08X | blocks %d",f.Command,f.Status,f.Response,f.IRQ,f.Blocks)
  }
- if r.Boot.Checked&&!r.Boot.Valid||r.SpeedMismatch||r.ExtraFailure!=nil{line("Результат не доказывает физическую неисправность SD.","This result does not prove a physical SD failure.")}
+ if r.Boot.Checked&&!r.Boot.Valid||r.SpeedMismatch||r.ExtraFailure!=nil||r.IDMA!=nil&&r.IDMA.Status!=0{line("Результат не доказывает физическую неисправность SD.","This result does not prove a physical SD failure.")}
 }

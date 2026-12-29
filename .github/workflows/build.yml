@@ -40,6 +40,11 @@ jobs:
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbbulk/test_stream.c -o /tmp/test-bulk
           /tmp/test-bulk
           gcc -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -ffreestanding -fno-builtin -fsyntax-only firmware/usbbulk/device.c
+      - name: Test MMC2 IDMA descriptor, range and phase planning
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/sdidma/test_idma.c -o /tmp/test-sdidma
+          /tmp/test-sdidma
+          gcc -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -ffreestanding -fsyntax-only firmware/sdidma/idma.c
       - name: Verify tested DRAM initialization helper
         run: |
           base64 -d internal/usbtest/dram_init.b64 > /tmp/dram-init.bin
@@ -50,12 +55,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi
           bash firmware/usbtest/build.sh
           bash firmware/usbbulk/build.sh
+          bash firmware/sdidma/build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: usb-test-payload
           path: |
             internal/usbtest/payload.b64
             internal/usbtest/bulk.b64
+            internal/sd/idma.b64
           if-no-files-found: error
   build:
     needs: native
@@ -70,7 +77,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: usb-test-payload
-          path: internal/usbtest
+          path: internal
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -139,4 +146,4 @@ jobs:
           gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Cinemood FEL Toolkit $tag" --prerelease \
-            --notes "Experimental DMA OUT in USB Bulk and RAM Mass Storage; optional writable volatile RAM disk, read-only by default. No SD access or writes. Test Bulk DMA OUT first; physical write validation pending. / Экспериментальный DMA OUT в USB Bulk и RAM Mass Storage; запись только в RAM, защита включена по умолчанию. Без доступа к SD. Сначала протестируйте Bulk DMA OUT; запись требует проверки на кубике."
+            --notes "Experimental read-only MMC2 IDMA CMD18 at 50 MHz / 4-bit, sample-phase scan, native timing and independent integrity checks. No SD write commands or voltage changes. RAM/USB features unchanged from hardware-tested v0.5.5. / Экспериментальная диагностика SD только чтение: MMC2 IDMA CMD18 50 МГц / 4 бита, подбор фазы, нативное время и сравнение данных. Без записи SD и смены напряжения. RAM/USB без изменений с проверенной v0.5.5."

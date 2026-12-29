@@ -62,3 +62,32 @@ func(m *MMIO) runSDHelper(code,config []byte)(result []byte,elapsed time.Duratio
  elapsed=time.Since(start)
  return result,elapsed,nil
 }
+
+// RunSDIDMA uses only the verified SRAM window and a fixed, bounded DRAM
+// workspace preflighted by PrepareDRAM. The helper owns MMC2 temporarily.
+// A missing completion or unconfirmed DMA shutdown poisons the FEL session.
+func(m *MMIO) RunSDIDMA(code []byte,rca,lastLBA uint32)(result []byte,err error){
+ const address uint32=0x2000
+ const config=0x2700
+ const offset=0x2800
+ const size=0x2a00
+ if e:=m.usable(address);e!=nil{return nil,e}
+ if len(code)<32||len(code)>config||rca==0||rca&0xffff!=0||lastLBA<32767{return nil,fmt.Errorf("invalid SD IDMA configuration")}
+ old,e:=readMemory(m.rw,address,size);if e!=nil{m.failed=true;return nil,e}
+ img:=make([]byte,size);copy(img,code)
+ for i,v:=range []uint32{0x36474643,rca,lastLBA}{binary.LittleEndian.PutUint32(img[config+i*4:],v)}
+ defer func(){
+  if m.failed{return}
+  e:=writeMemory(m.rw,address,old)
+  if e==nil{var got []byte;got,e=readMemory(m.rw,address,size);if e==nil&&!bytes.Equal(got,old){e=fmt.Errorf("SD IDMA SRAM restore mismatch")}}
+  if e!=nil{m.failed=true;err=fmt.Errorf("SD IDMA restore: %w (previous: %v)",e,err)}
+ }()
+ if e=writeMemory(m.rw,address,img);e!=nil{m.failed=true;return nil,e}
+ got,e:=readMemory(m.rw,address,size);if e!=nil{m.failed=true;return nil,e}
+ if !bytes.Equal(got,img){return nil,fmt.Errorf("SD IDMA helper verification mismatch; not executed")}
+ if _,e=execute(m.rw,address);e!=nil{m.failed=true;return nil,fmt.Errorf("SD IDMA execution uncertain: %w",e)}
+ result,e=readMemory(m.rw,address+offset,size-offset);if e!=nil{m.failed=true;return nil,e}
+ if len(result)!=0x200||binary.LittleEndian.Uint32(result)!=0x36414453{m.failed=true;return nil,fmt.Errorf("SD IDMA completion not confirmed; reconnect")}
+ if binary.LittleEndian.Uint32(result[22*4:])!=1{m.failed=true;return result,fmt.Errorf("SD IDMA shutdown/card state unconfirmed; reconnect without further operations")}
+ return result,nil
+}
