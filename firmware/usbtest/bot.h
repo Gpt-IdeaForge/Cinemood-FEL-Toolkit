@@ -17,7 +17,7 @@ typedef struct {
  uint32_t wire, actual, host, read_lba, blocks;
  const uint8_t *medium;
  uint8_t *writable;
- uint8_t in, status, stall_in, stall_out, reset_after, read_blocks, write_blocks, eject, external, unavailable, external_rw;
+ uint8_t in, status, stall_in, stall_out, reset_after, read_blocks, write_blocks, eject, external, unavailable, external_rw, fua, flush;
 } bot_t;
 void bot_init(bot_t *b);
 void bot_medium(bot_t *b,const uint8_t *medium,uint32_t blocks);

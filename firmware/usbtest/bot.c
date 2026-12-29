@@ -68,15 +68,15 @@ static unsigned mode_sense(bot_t*b,const uint8_t*c,unsigned ten){
  uint8_t*p=b->data;
  unsigned h=ten?8:4,size=h,page=c[17]&63;
  if(c[18]!=0||(page!=0&&page!=8&&page!=0x3f)){fail(b,5,0x24);return 0;}
- // No block descriptors. WP follows the session; caching disabled (WCE=0).
- if(page==8||page==0x3f){p[h]=8;p[h+1]=0x12;size+=20;}
- if(ten){p[1]=(uint8_t)(size-2);p[3]=can_write(b)?0:0x80;return min(size,be16(c+22));}
- p[0]=(uint8_t)(size-1);p[2]=can_write(b)?0:0x80;return min(size,c[19]);
+ // SD RW advertises volatile WCE and supports FUA. No changeable cache bits.
+ if(page==8||page==0x3f){p[h]=8;p[h+1]=0x12;if(b->external_rw&&(c[17]&0xc0u)!=0x40u)p[h+2]=4;size+=20;}
+ if(ten){p[1]=(uint8_t)(size-2);p[3]=can_write(b)?(b->external_rw?0x10:0):0x80;return min(size,be16(c+22));}
+ p[0]=(uint8_t)(size-1);p[2]=can_write(b)?(b->external_rw?0x10:0):0x80;return min(size,c[19]);
 }
 int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
  if(n!=31||le(c)!=0x43425355u||c[12]&0x7f||c[13]!=0||c[14]<1||c[14]>16)return -1;
  unsigned op=c[15],size=0,alloc=0;uint8_t *p=b->data;
- b->host=le(c+8);b->in=(c[12]&0x80)!=0;b->status=b->stall_in=b->stall_out=b->reset_after=b->read_blocks=b->write_blocks=b->eject=0;b->wire=b->actual=b->read_lba=0;zero(p,sizeof(b->data));
+ b->host=le(c+8);b->in=(c[12]&0x80)!=0;b->status=b->stall_in=b->stall_out=b->reset_after=b->read_blocks=b->write_blocks=b->eject=b->fua=b->flush=0;b->wire=b->actual=b->read_lba=0;zero(p,sizeof(b->data));
  unsigned required=(op>>5)==0?6:(op>>5)==1||(op>>5)==2?10:(op>>5)==4?16:(op>>5)==5?12:1;
  if(c[14]<required){fail(b,5,0x24);}
  else switch(op){
@@ -92,12 +92,14 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
  case 0x1b:
   /* Explicit stop/eject, including START STOP UNIT without LoEj. Do not
    * act on nonzero power condition, NO_FLUSH or a start request. */
-  if(!b->host&&(c[19]==0||c[19]==2))b->eject=1;
+  if(!b->host&&(c[19]==0||c[19]==2)){b->eject=1;b->flush=b->external_rw;}
   break;
  case 0x00:if(b->unavailable)fail(b,2,0x04);break;
  case 0x1e:break;
- case 0x35:case 0x91: // No dirty device cache; failed medium must not acknowledge flush.
-  if(b->unavailable)fail(b,2,0x04);
+ case 0x35:case 0x91: // Stronger than IMMED/range requests: drain all dirty banks.
+  if(b->unavailable)fail(b,3,0x0c);
+  else if(b->host)fail(b,5,0x24);
+  else b->flush=b->external_rw;
   break;
  case 0x1a:size=mode_sense(b,c,0);break;
  case 0x5a:size=mode_sense(b,c,1);break;
@@ -139,7 +141,7 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
  // CBW must never receive a writable pointer or modify memory.
  if(b->write_blocks){
   if(b->in||b->host!=size){b->write_blocks=0;b->status=2;b->reset_after=1;}
-  else{b->actual=size;b->wire=size;}
+  else{b->actual=size;b->wire=size;if(b->external_rw&&op!=0x0a)b->fua=(c[16]&8u)!=0;}
  }else if(size){
   if(!b->host||!b->in){b->status=2;b->reset_after=1;}
   else{

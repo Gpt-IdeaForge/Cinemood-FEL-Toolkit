@@ -20,7 +20,7 @@ var appVersion=buildinfo.Version
 var windowTitle="Cinemood FEL Toolkit v"+appVersion
 const (
  wmDestroy=2;wmClose=0x10;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorEdit=0x133;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
- idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118;idBulk=120;idRunBulk=121;idBulkExit=123;idRAMRO=124;idRAMRadio=125;idSDRadio=126;idSVI=127
+ idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118;idBulk=120;idRunBulk=121;idBulkExit=123;idRAMRO=124;idRAMRadio=125;idSDRadio=126
 )
 var(
  user=syscall.NewLazyDLL("user32.dll")
@@ -151,7 +151,6 @@ func initUI(){
  button("runsd",idRunSD,0,0,1,1)
  button("usbtest",idUSBTest,0,0,1,1)
  button("runusbtest",idRunUSBTest,0,0,1,1)
- button("svi",idSVI,0,0,1,1)
  button("bulk",idBulk,0,0,1,1)
  button("runbulk",idRunBulk,0,0,1,1)
  button("bulkexit",idBulkExit,0,0,1,1)
@@ -641,7 +640,6 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   case idRAMRadio:selectUSBMedium(false)
   case idSDRadio:selectUSBMedium(true)
   case idRAMFill:if !usbUseSD&&!operationActive()&&!usbTestSession{usbFill=sendCheck()};render()
-  case idSVI:sviButton()
   case idRAMRO:if page==5&&!dirty&&last.state=="ready"&&!operationActive()&&!usbTestSession{v,_,_:=send.Call(controls["ramro"],0xf0,0,0);usbReadOnly=v==1};render()
   case idRAMSize:if wp>>16==1{selectRAMSize()} // CBN_SELCHANGE
   case idPowerOff,idRestart:
@@ -703,7 +701,6 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
  r,_,_:=def.Call(h,uintptr(m),wp,lp);return r
 }
 func main(){
- if sviHelper(){return}
  runtime.LockOSThread()
  setDpi.Call()
  dc,_,_:=getDC.Call(0)

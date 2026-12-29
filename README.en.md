@@ -4,7 +4,7 @@
 
 An independent diagnostic and recovery tool for CINEMOOD IVI projectors with an Allwinner A33 and internal microSD storage.
 
-**Status: v0.6.3 preview.** Experimental USB Mass Storage for SD (read-only by default; writes require confirmation) and RAM disk. v0.6.1 diagnostics confirmed 24.08–24.09 MB/s on the 32 GB card with full byte comparison and controller recovery. v0.5.5 tested on CINEMOOD IVI: USB Bulk DMA IN 47.12 and DMA OUT with verification 28.15 MB/s; RAM Mass Storage 43.19 MB/s read, 40.87 MB/s write (CrystalDiskMark), formatting, three 128 MiB cycles with matching SHA-256 and intact initial files. Safe eject from Windows still does not always return to FEL. The 32 GB card reached 23.42 MB/s reading via USB Image Tool. SD writes require hardware testing; built-in image creation/restoration is not yet available.
+**Status: v0.6.4 preview.** Experimental USB Mass Storage for SD (read-only by default; writes require confirmation) and RAM disk. v0.6.1 diagnostics confirmed 24.08–24.09 MB/s on the 32 GB card with full byte comparison and controller recovery. v0.5.5 tested on CINEMOOD IVI: USB Bulk DMA IN 47.12 and DMA OUT with verification 28.15 MB/s; RAM Mass Storage 43.19 MB/s read, 40.87 MB/s write (CrystalDiskMark), formatting, three 128 MiB cycles with matching SHA-256 and intact initial files. Safe eject from Windows still does not always return to FEL. The 32 GB card reached 23.42 MB/s reading via USB Image Tool. SD writes require hardware testing; built-in image creation/restoration is not yet available.
 
 ## 1. What is FEL?
 
@@ -80,7 +80,7 @@ Do not replace ADB, hub, keyboard or card reader drivers. Do not disable driver-
 ## 5. First launch
 
 - Download the versioned Windows x64 EXE from [Releases](https://github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/releases). A SHA-256 checksum is published alongside it.
-- Run `Cinemood-FEL-Toolkit-v0.6.3-x64.exe` directly, without extraction. Go, .NET, Python, libusb, sunxi-fel and ADB are not required for FEL. The EXE is currently unsigned. Windows 10 or 11 x64 is required; Windows 7/8 are unsupported by the current Go 1.24 build.
+- Run `Cinemood-FEL-Toolkit-v0.6.4-x64.exe` directly, without extraction. Go, .NET, Python, libusb, sunxi-fel and ADB are not required for FEL. The EXE is currently unsigned. Windows 10 or 11 x64 is required; Windows 7/8 are unsupported by the current Go 1.24 build.
 - The first screen automatically checks USB; the En / Ru switch changes language without restarting. The status appears at the top, with relevant recommendations below. Guide and Zadig links are clickable, with no manual check button.
 - Possible states: device not connected; ADB connected, without a working driver, authorization required or offline; unidentified USB device with a problem; FEL without WinUSB; FEL with driver but no response; multiple FEL devices; unsupported processor; verified A33 FEL. USB identification does not confirm the projector model. For an unidentified device, check the hardware IDs; do not install WinUSB on arbitrary devices.
 - If FEL responds, the application displays USB ID, driver, SoC, protocol version and scratchpad. Next is enabled only after successful A33 verification. When ADB is connected, the Reboot into FEL button is shown. The application uses an already-authorized local ADB server or its own USB ADB transport with a working WinUSB driver. With a direct connection, Android may request authorization of a new key: approve it on the projector. The Toolkit key is created only when authorization is requested and stored in the user's Cinemood-FEL-Toolkit configuration directory; adb.exe keys are not read. The button is enabled in all detected ADB states, including offline, missing authorization and driver errors; connection errors are shown when the command is attempted. With several devices, choose the intended target in the dialog. The `efex` command is firmware-specific, so select your projector. The IdeaForge and ChatGPT logos open their respective websites.
@@ -161,7 +161,7 @@ The journal shows expected SHA-256 hashes of the initial benchmark.bin and large
 The implementation is based on the register layout and internal DMA sequence in the [Allwinner SUN8IW5 driver](https://github.com/allwinner-zh/linux-3.4-sunxi/blob/master/drivers/usb/sunxi_usb/udc/sunxi_udc_dma.c).
 
 
-### USB Mass Storage — SD card (v0.6.3, experimental)
+### USB Mass Storage — SD card (v0.6.4, experimental)
 
 Select “SD card” in USB Mass Storage. “Read-only” is enabled by default, RAM disk size and population controls are disabled. Before connection, power settings are checked without voltage changes, DRAM, CID/CSD, LBA 0/16/2048, High Speed support, and a short 128 KiB CMD18 IDMA read at 50 MHz / 4-bit, phases 3/3, fully compared against the PIO reference. On error the disk is not connected; reconnect the projector and do not automatically repeat failed operations.
 
@@ -169,13 +169,13 @@ A separate ARM module verifies the MMC2 profile, rereads LBA0 and compares CRC32
 
 First use a backed-up card. Check the correct capacity and read-only status in Disk Management, compare sectors LBA 0/16/2048 with the log and backup image. To measure speed, run `Cinemood-ReadBenchmark.ps1` in Volume mode on an existing partition (read-only); do not use write benchmarks. In v0.6.2 reading the 32 GB card reached 23.42 MB/s; sustained reading and the complete image hash still need separate confirmation.
 
-#### SD writes and the System Volume Information policy
+#### Double-buffered SD writes
 
 For experimental writes, clear “Read-only” and confirm that a verified backup exists. A CSD permanent/temporary write-protection flag blocks RW launch. Windows and background programs may modify the card immediately after connection. Do not test writes on the only copy of your firmware.
 
-The “System Volume Information…” button, with explicit confirmation and UAC, disables removable-drive indexing system-wide through the Windows Search `DisableRemovableDriveIndexing` policy. The original value is saved until “Restore indexing…” is pressed, including across launches; an existing policy set outside the toolkit is left unchanged. Before RW, the policy value is checked and a warning is shown if indexing is not disabled. This **does not guarantee the absence of System Volume Information or other changes**: the policy does not control every Windows service. Use RO to strictly prevent writes. [Microsoft policy description](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#disableremovabledriveindexing).
+Windows may automatically write to SD, including creating or modifying System Volume Information. The toolkit does not check or modify Windows settings; use RO to prevent writes.
 
-SD RW accepts only SCSI WRITE(6/10/12/16) validated for range and length. USB DMA OUT/PIO fills a dedicated 128 KiB non-cacheable buffer; CMD24/25 MMC2 IDMA writes the chunk, and USB success is returned only after transfer completion, error checks and CMD13 TRAN/READY. Reads after writes do not use stale buffers. Overlapping USB and SD writing is not yet enabled; actual speed is unknown until hardware testing. On error further SD access is blocked, the firmware does not retry the write or report success. Watchdog return is blocked if programming completion is unconfirmed. Windows safe eject and automatic FEL return still need separate debugging. Do not hold Right or unplug the cable before operations finish and the disk is ejected.
+SD RW accepts only SCSI WRITE(6/10/12/16) validated for range and length. Write-back caching (WCE=1) uses two 1 MiB non-cacheable DRAM banks. USB DMA OUT/PIO fills one bank while MMC2 IDMA writes the other with CMD24/25. Adjacent LBAs are coalesced; partial banks are flushed after 5 ms idle, a non-contiguous write, or when full. Ordinary WRITE is acknowledged after full reception into RAM, without waiting for SD; sudden power loss may lose acknowledged data. FUA, SYNCHRONIZE CACHE, reads after writes, and explicit eject wait for all accepted writes and CMD13 TRAN/READY. On error further SD operations are blocked; writes are not retried automatically. On FEL return the firmware attempts to finish accepted writes; unconfirmed programming blocks watchdog reset. Automatic return after Windows eject still needs debugging. Physical write performance and integrity of the new version need testing.
 
 For the first test use a test card, copy a small file to an accessible FAT partition, eject, reconnect RO, read the file and compare SHA-256. Verify small operations first, then sustained sequential read/write; do not restore a full image until integrity has been checked.
 

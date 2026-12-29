@@ -10,6 +10,9 @@ enum {GCTRL=0,CLKCR=4,WIDTH=0xc,CMD=0x18,ARG=0x1c,RESP=0x20,RINT=0x38,STATUS=0x3
 #define R1ERR 0xfdffe008u
 #define SECOND 24000000u
 static sd_slot slot[2];
+static sd_write_queue queue;
+static uint32_t dirty_at;
+enum {READ_ACTIVE=1,WRITE_ACTIVE,WRITE_BUSY,WRITE_STATUS};
 static uint32_t capacity,rca,started;
 static unsigned active,bank,count,last_used,fault,fatal,write_uncertain,allow_write;
 static inline void sync(void){__asm__ volatile("dsb sy":::"memory");}
@@ -54,18 +57,47 @@ static void begin(unsigned i,uint32_t lba){
  uint32_t blocks=sd_window_blocks(capacity,lba);
  if(i>1){failed();return;}
  slot[i].ready=0;slot[i].lba=lba;slot[i].blocks=blocks;
- if(arm(lba,blocks*512u,sd_slot_addr(i),0)){bank=i;active=1;}
+ if(arm(lba,blocks*512u,sd_slot_addr(i),0)){bank=i;active=READ_ACTIVE;}
 }
 void sdmedia_poll(void){
- if(!active)return;
- uint32_t irq=R(RINT),ids=R(IDST);
- if((irq&SD_RINT_ERR)||(ids&SD_IDST_ERR)||timer32()-started>2*SECOND){failed();return;}
- if(!(irq&0x4000u)||!(ids&2u))return;
- sync();
- if(R(RESP)&R1ERR){failed();return;}
- for(unsigned k=0;k<count;k++)if(DESC[k].flags&(SD_OWN|SD_CES)){failed();return;}
- if(!stop()||!ready(SECOND/2)){failed();return;}
- active=0;sync();slot[bank].ready=1;
+ if(fault)return;
+ uint32_t now=timer32();
+ if(queue.count&&now-dirty_at>=SECOND/200)sd_write_seal(&queue); // 5 ms idle coalescing
+ if(active==READ_ACTIVE||active==WRITE_ACTIVE){
+  unsigned write=active==WRITE_ACTIVE;
+  uint32_t irq=R(RINT),ids=R(IDST);
+  if((irq&SD_RINT_ERR)||(ids&SD_IDST_ERR)||now-started>(write?5:2)*SECOND){failed();return;}
+  uint32_t mask=write?(queue.b[queue.head].bytes==512?8u:0x4008u):0x4000u;
+  if((irq&mask)!=mask||!(ids&(write?1u:2u)))return;
+  sync();
+  if(R(RESP)&R1ERR){failed();return;}
+  for(unsigned k=0;k<count;k++)if(DESC[k].flags&(SD_OWN|SD_CES)){failed();return;}
+  if(!stop()){failed();return;}
+  if(write){active=WRITE_BUSY;started=timer32();return;}
+  else{
+   if(!ready(SECOND/2)){failed();return;}
+   active=0;sync();slot[bank].ready=1;
+  }
+ }
+ // Keep serving the USB endpoint while the card programs flash. CMD13
+ // completion, not IDMA TX complete, is the durability boundary.
+ if(active==WRITE_BUSY||active==WRITE_STATUS){
+  if(now-started>5*SECOND){failed();return;}
+  if(active==WRITE_BUSY){
+   if((R(STATUS)&0x200u)||(R(CMD)&(1u<<31)))return;
+   R(RINT)=0xffffffffu;R(ARG)=rca;R(CMD)=0x8000014du;sync();active=WRITE_STATUS;return;
+  }
+  uint32_t irq=R(RINT);if(irq&SD_RINT_ERR){failed();return;}
+  if(!(irq&4u))return;
+  uint32_t r1=R(RESP);if(r1&R1ERR){failed();return;}
+  if((r1&0x1f00u)!=0x900u){active=WRITE_BUSY;return;}
+  active=0;write_uncertain=0;sync();sd_write_pop(&queue);
+ }
+ if(!active&&sd_write_ready(&queue)){
+  sd_write_bank*b=&queue.b[queue.head];
+  slot[0].ready=slot[1].ready=0;
+  if(arm(b->lba,b->bytes,sd_write_addr(queue.head),1))active=WRITE_ACTIVE;
+ }
 }
 static uint32_t crc512(const volatile uint8_t*p){
  uint32_t c=~0u;for(unsigned i=0;i<512;i++){c^=p[i];for(unsigned j=0;j<8;j++)c=(c>>1)^((0u-(c&1u))&0xedb88320u);}return ~c;
@@ -83,29 +115,25 @@ int sdmedia_init(uint32_t blocks,uint32_t address,uint32_t crc0,unsigned writabl
 }
 unsigned sdmedia_fault(void){return fault;}
 unsigned sdmedia_fatal(void){return fatal;}
-/* Synchronous, bounded first RW implementation. No USB CBW or reset can
- * overlap a programming operation. The host sees NAK until it completes.
- * No retry, no erase, no arbitrary buffer or LBA outside the card. */
-int sdmedia_write(uint32_t lba,uint32_t bytes){
- while(active)sdmedia_poll();
- if(!allow_write||fault||!bytes||bytes>SD_MSC_WINDOW||!sd_range(lba,bytes,capacity-1))return 0;
- slot[0].ready=slot[1].ready=0;
- if(!ready(5*SECOND)){failed();return 0;}
- if(!arm(lba,bytes,SD_MSC_WRITE,1))return 0;
- uint32_t mask=bytes==512?8u:0x4008u;
- for(;;){
-  uint32_t irq=R(RINT),ids=R(IDST);
-  if((irq&SD_RINT_ERR)||(ids&SD_IDST_ERR)||timer32()-started>5*SECOND){failed();return 0;}
-  if((irq&mask)==mask&&(ids&1u))break;
- }
- sync();
- if(R(RESP)&R1ERR){failed();return 0;}
- for(unsigned k=0;k<count;k++)if(DESC[k].flags&(SD_OWN|SD_CES)){failed();return 0;}
- if(!stop()||!ready(5*SECOND)){failed();return 0;}
- write_uncertain=0;return 1;
+/* Never hand a pending/active card DMA bank back to USB. Each reservation
+ * is published only on complete USB reception; no partial-sector writes. */
+uint8_t *sdmedia_reserve(uint32_t lba,uint32_t bytes,uint32_t *available){
+ *available=0;
+ if(!allow_write||fault||!sd_range(lba,bytes,capacity-1))return 0;
+ uint32_t addr=0;
+ *available=sd_write_reserve(&queue,lba,bytes,&addr);
+ return *available?(uint8_t*)(uintptr_t)addr:0;
+}
+void sdmedia_commit(void){sync();sd_write_commit(&queue);dirty_at=timer32();}
+void sdmedia_abort(void){sd_write_abort(&queue);sd_write_seal(&queue);}
+int sdmedia_flush(void){
+ if(fault)return -1;
+ sd_write_seal(&queue);
+ return queue.count?0:1;
 }
 int sdmedia_shutdown(void){
- while(active)sdmedia_poll();
+ sdmedia_abort();sd_write_seal(&queue);
+ while(!fault&&(active||queue.count))sdmedia_poll();
  slot[0].ready=slot[1].ready=0;
  // Do not trigger watchdog while card programming or DMA ownership is uncertain.
  if(write_uncertain){
@@ -115,7 +143,7 @@ int sdmedia_shutdown(void){
  return 1;
 }
 const uint8_t *sdmedia_get(uint32_t lba,uint32_t off,uint32_t remaining,uint32_t *available){
- *available=0;if(fault||lba>=capacity||off>=512||!remaining)return 0;
+ *available=0;if(fault||lba>=capacity||off>=512||!remaining||sdmedia_flush()!=1)return 0;
  for(unsigned i=0;i<2;i++)if(sd_slot_contains(&slot[i],lba)){
   uint32_t n=sd_slot_bytes(&slot[i],lba,off,remaining);
   last_used=i;*available=n;

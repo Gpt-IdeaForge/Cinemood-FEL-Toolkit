@@ -101,10 +101,20 @@ static uint32_t media_dma_chunk(const uint8_t*p,uint32_t n){
  return p?dma_chunk((uint32_t)(uintptr_t)p,n,disk_blocks,mps):0;
 #endif
 }
+#ifdef CFT_SD_MSC
+static void halt(unsigned ep,unsigned on);
+static uint8_t *rx_bank;
+static uint32_t rx_start,rx_len;
+static void abort_rx_bank(void){sdmedia_abort();rx_bank=0;}
+static void write_failed(void){
+ abort_rx_bank();bot_write_failed(&bot,offset,0);
+ if(bot.stall_out)halt(2,1);state=CSW;
+}
+#endif
 static uint8_t *write_payload(uint32_t off,uint32_t n){
 #ifdef CFT_SD_MSC
- if(!disk_writable||!bot.external_rw||!bot.write_blocks||sdmedia_fault()||!n||n>sd_write_chunk(off,bot.wire))return 0;
- return (uint8_t*)(uintptr_t)(SD_MSC_WRITE+(off&(SD_MSC_WINDOW-1)));
+ if(!disk_writable||!bot.external_rw||!bot.write_blocks||!rx_bank||!n||off<rx_start||off-rx_start>=rx_len||n>rx_len-(off-rx_start))return 0;
+ return rx_bank+(off-rx_start);
 #else
  return bot_write_payload(&bot,off,n);
 #endif
@@ -142,6 +152,9 @@ static unsigned dma_begin(const uint8_t*p,uint32_t n,unsigned rx){
  return 1;
 }
 static void reset_bot(void){
+#ifdef CFT_SD_MSC
+ abort_rx_bank();
+#endif
  bot_init(&bot);
 #ifdef CFT_SD_MSC
  if(disk_writable)bot_medium_external_rw(&bot,disk_blocks,sdmedia_fault());else bot_medium_external(&bot,disk_blocks,sdmedia_fault());
@@ -170,7 +183,11 @@ static void halt(unsigned ep,unsigned on){
  else {halt_out=on;R16(RXCSR)=on?0x20:0x90;if(!on)R16(RXCSR)=0x90;}
  sel(0);
 }
-static void bad(void){dma_abort();need_reset=1;state=RESET_REQUIRED;halt(1,1);halt(2,1);}
+static void bad(void){dma_abort();
+#ifdef CFT_SD_MSC
+ abort_rx_bank();
+#endif
+ need_reset=1;state=RESET_REQUIRED;halt(1,1);halt(2,1);}
 static void reset(void){configured=0;addr=256;sel(0);R8(FADDR)=0;R16(TXCSR)=0;endpoints();}
 static void ack(void){sel(0);R16(TXCSR)=0x48;}
 static void stall(void){sel(0);R16(TXCSR)=0x60;}
@@ -240,17 +257,10 @@ static void poll_control(void){
  }
 }
 static void received(uint32_t n){
-#ifdef CFT_SD_MSC
- uint32_t start=offset&~(SD_MSC_WINDOW-1);
-#endif
  offset+=n;rx_at=timer32();state=DATA_OUT;
 #ifdef CFT_SD_MSC
- if(offset==bot.wire||!(offset&(SD_MSC_WINDOW-1))){
-  if(!sdmedia_write(bot.read_lba+start/512u,offset-start)){
-   bot_write_failed(&bot,offset,start);if(bot.stall_out)halt(2,1);state=CSW;
-  }
-  rx_at=timer32();
- }
+ if(sdmedia_fault()){write_failed();return;}
+ if(offset-rx_start==rx_len){sdmedia_commit();rx_bank=0;}
 #endif
 }
 static void poll_bot(void){
@@ -293,12 +303,20 @@ static void poll_bot(void){
   if(state==WAIT_CLEAR)halt(1,1);
  }
  if(state==DATA_OUT){
+#ifdef CFT_SD_MSC
+  if(sdmedia_fault()){write_failed();return;}
+#endif
   if(!disk_writable||halt_out||!bot.write_blocks||offset>bot.wire){bad();return;}
   if(offset<bot.wire){
    if((uint32_t)(timer32()-rx_at)>120000000u){bad();return;}
    uint32_t room=bot.wire-offset;
 #ifdef CFT_SD_MSC
-   room=sd_write_chunk(offset,bot.wire);
+   if(!rx_bank){
+    rx_start=offset;
+    rx_bank=sdmedia_reserve(bot.read_lba+offset/512u,min(room,CFT_DMA_MAX),&rx_len);
+    if(!rx_bank)return; // both banks owned by SD/cache; NAK until one drains
+   }
+   room=rx_len-(offset-rx_start);
 #endif
    uint8_t*p=write_payload(offset,room);
    if(!p){bad();return;}
@@ -313,6 +331,11 @@ static void poll_bot(void){
    for(unsigned k=0;k<n/4;k++)w[k]=R32(8);
    barrier();R16(RXCSR)=0;received(n);return;
   }
+#ifdef CFT_SD_MSC
+  if(bot.fua){
+   int f=sdmedia_flush();if(f<0){write_failed();return;}if(!f)return;
+  }
+#endif
   barrier();state=CSW;
  }
  if(state==WAIT_CLEAR){if(halt_in)return;state=CSW;}
@@ -355,7 +378,16 @@ static void poll_bot(void){
   if(bot.stall_in){state=WAIT_CLEAR;halt(1,1);return;}
   state=CSW;
  }
- if(state==CSW){if(R16(TXCSR)&3u)return;put(1,bot.csw,13);barrier();R16(TXCSR)=TXMODE|1;state=CSW_SENT;if(bot.eject&&bot.status==0){stop_pending=1;stop_at=timer32();}return;}
+ if(state==CSW){
+#ifdef CFT_SD_MSC
+  if(bot.flush&&!bot.status){
+   int f=sdmedia_flush();if(f<0){bot_write_failed(&bot,0,0);}else if(!f)return;
+  }
+  // Errors discovered after a cached WRITE completion must become visible
+  // on the next command/flush, never an apparent successful card write.
+  if(bot.write_blocks&&sdmedia_fault())bot_write_failed(&bot,offset,0);
+#endif
+  if(R16(TXCSR)&3u)return;put(1,bot.csw,13);barrier();R16(TXCSR)=TXMODE|1;state=CSW_SENT;if(bot.eject&&bot.status==0){stop_pending=1;stop_at=timer32();}return;}
  if(state==CSW_SENT){if(R16(TXCSR)&3u)return;if(bot.eject&&bot.status==0)ejected=1;if(bot.reset_after){need_reset=1;state=RESET_REQUIRED;}else state=WAIT_CBW;}
 }
 /* Only these five KEYADC flags are W1C. IRQ delivery remains masked by
@@ -476,7 +508,7 @@ void usb_main(void){
   if(!exit_pending||state!=WAIT_CBW)poll_bot();
   if(!exit_pending&&(ejected||host_detached()||poll_keys()||vbus_lost())){exit_pending=1;exit_start=timer32();}
   // Let an outstanding BOT response finish, do not accept a new CBW.
-  // Bounded escape for a stalled host is safe for hardware ONLY with this volatile test medium; RAM data may be lost.
+  // Terminal escape may discard incomplete USB RX; SD shutdown drains committed banks.
   if(exit_pending&&(!configured||state==WAIT_CBW||state==RESET_REQUIRED||(uint32_t)(timer32()-exit_start)>=12000000u)){
    if(request_fel())return_fel();
    exit_pending=0;ejected=0;detach_pending=deconfig_pending=stop_pending=0; // flag unavailable; leave USB active, require another press

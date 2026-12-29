@@ -49,6 +49,8 @@ jobs:
         run: |
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/bot.c firmware/usbtest/test_sdmedia.c -o /tmp/test-sdmedia
           /tmp/test-sdmedia
+          gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/test_sdwrite.c -o /tmp/test-sdwrite
+          /tmp/test-sdwrite
           gcc -DCFT_SD_MSC -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -ffreestanding -fsyntax-only firmware/usbtest/device.c firmware/usbtest/sdmedia.c
       - name: Verify tested DRAM initialization helper
         run: |
@@ -152,4 +154,4 @@ jobs:
           gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Cinemood FEL Toolkit $tag" --prerelease \
-            --notes "Experimental SD write access, default RO, write-through MMC2 IDMA, Windows removable-drive indexing policy with restoration. SD RW requires hardware validation; use verified backups. RAM disk retained. / Экспериментальная запись SD, по умолчанию RO, MMC2 IDMA с подтверждением записи, настройка индексации Windows с восстановлением. Запись SD требует аппаратной проверки; используйте резервные копии. RAM-диск сохранён."
+            --notes "Windows 10/11 x64. SD write-back: 2 x 1 MiB, parallel USB DMA OUT and MMC2 IDMA, FUA and flush. Default RO; physical RW requires testing. Unexpected power loss can lose cached writes. No Windows policy changes. RAM disk retained. / Windows 10/11 x64. SD write-back: 2 x 1 МиБ, параллельные USB DMA OUT и MMC2 IDMA, FUA и сброс кэша. По умолчанию RO; запись требует проверки. При потере питания возможна потеря кэша. Без изменения политик Windows. RAM-диск сохранён."
