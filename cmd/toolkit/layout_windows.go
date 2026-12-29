@@ -141,7 +141,7 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   y+=u(28)
   put("ramro",m,y,u(140),u(24));put("ramfill",m+u(150),y,u(275),u(24))
   y+=u(28)+u(5)
-  put("runusbtest",m,y,min(content,u(218)),u(32));y+=u(32)+u(12)
+  put("runusbtest",m,y,min(content,u(218)),u(32));put("svi",m+u(218)+gap,y,content-u(218)-gap,u(32));y+=u(32)+u(12)
  }else if s.tool==6{
   bw:=(content-gap)/2;put("runbulk",m,y,bw,u(32));put("bulkexit",m+bw+gap,y,content-bw-gap,u(32));y+=u(32)+u(12)
  }else if s.tool==3||s.tool==4{

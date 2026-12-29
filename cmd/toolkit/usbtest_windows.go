@@ -24,6 +24,7 @@ var(
  usbFill=true
  usbReadOnly=true
  usbSessionReadOnly=true
+ usbSessionRequirePolicy bool
  usbMiB=128
  usbTestSeen bool
  usbSessionMiB int
@@ -46,30 +47,36 @@ func recordUSBTest(r result){
 func usbTestBody()string{
  if usbTestActive{if usbSessionSD{return tr("Проверка SD: 50 МГц, IDMA и подготовка USB. Не отключайте кабель.","Checking SD: 50 MHz, IDMA and preparing USB. Do not disconnect the cable.")};return tr("Подготовка DRAM и USB. Не отключайте кабель.","Preparing DRAM and USB. Do not disconnect the cable.")}
  if usbTestSession{
-  if last.state=="usbtest"&&usbSessionSD{return fmt.Sprintf(tr("Windows обнаружила USBSTOR. SD-карта %.2f ГБ (только чтение). Безопасно извлеките диск; если FEL не появился, удерживайте «Вправо» около 3 секунд.","Windows detected USBSTOR. SD card %.2f GB (read-only). Safely eject; if FEL does not appear, hold Right about 3 seconds."),float64(usbSessionBlocks)*512/1e9)}
+  if last.state=="usbtest"&&usbSessionSD{mode:=tr("чтение и запись","read/write");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("Windows обнаружила USBSTOR. SD-карта %.2f ГБ (%s). Завершите операции, безопасно извлеките диск, затем при необходимости удерживайте «Вправо».","Windows detected USBSTOR. SD card %.2f GB (%s). Finish all operations, safely eject, then hold Right if needed."),float64(usbSessionBlocks)*512/1e9,mode)}
   if last.state=="usbtest"{mode:=tr("чтение и запись","read/write");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("Windows обнаружила USBSTOR. Диск %d МиБ (%s). Завершите запись и безопасно извлеките диск; если FEL не появился, удерживайте «Вправо» около 3 секунд. Данные RAM теряются при выходе.","Windows detected USBSTOR. Disk %d MiB (%s). Finish writing and safely eject; if FEL does not appear, hold Right about 3 seconds. RAM data is lost on exit."),usbSessionMiB,mode)}
   if last.state=="ready"&&!dirty{return tr("FEL снова подтверждён. Можно снова подключить диск или вернуться назад.","FEL is verified again. Reconnect the disk or go back.")}
   return tr("Ожидаем USB Mass Storage или возврат в FEL. Если удержание «Вправо» не помогло, выключите кубик и снова войдите в FEL вручную.","Waiting for USB Mass Storage or FEL re-entry. If holding Right does not help, power off and enter FEL manually.")
  }
- if usbUseSD{return tr("SD-карта: весь физический диск, только чтение. MMC2 IDMA 50 МГц / 4 бита, USB HS DMA с двойным FIFO. Не форматируйте разделы.","SD card: entire physical disk, read-only. MMC2 IDMA 50 MHz / 4-bit, USB HS DMA with double FIFO. Do not format partitions.")}
+ if usbUseSD{return tr("SD-карта: весь физический диск. MMC2 IDMA 50 МГц / 4 бита. Не форматируйте разделы.","SD card: entire physical disk. MMC2 IDMA 50 MHz / 4-bit. Do not format partitions.")+"\r\n"+sviStatus()+" "+tr("Отключение индексации не гарантирует отсутствия System Volume Information.","Disabling indexing does not guarantee the absence of System Volume Information.")}
  return fmt.Sprintf(tr("RAM-диск %d МиБ. High Speed: двойной FIFO и DMA IN/OUT. В Full Speed — PIO. Данные теряются при выходе.","%d MiB RAM disk. High Speed: double FIFO and DMA IN/OUT. Full Speed uses PIO. Data is lost on exit."),usbMiB)
 }
 func queueUSBTest(){
  if page!=5||dirty||last.state!="ready"||operationActive(){return}
  g,key,mib,ro,useSD:=generation,last.key,usbMiB,usbReadOnly,usbUseSD
- if useSD{mib=128;ro=true}
+ if useSD{mib=128}
  if !fel.RAMSizeOK(mib){return}
+ requirePolicy:=useSD&&!ro&&sviState()==2
  mode:=tr("чтение и запись","read/write");if ro{mode=tr("только чтение","read-only")}
  prompt:=fmt.Sprintf(tr("Подключить RAM-диск %d МиБ (%s)? Для CINEMOOD IVI A33 с 1 ГиБ DDR3L. FEL временно исчезнет; SD не используется. Все данные RAM-диска исчезнут при выходе.","Connect a %d MiB RAM disk (%s)? For CINEMOOD IVI A33 with 1 GiB DDR3L. FEL will temporarily disappear; SD is not used. All RAM disk data is lost on exit."),mib,mode)
  if useSD{prompt=tr("Подключить физическую SD-карту только для чтения? Будут видны все разделы, в том числе RAW. Не форматируйте и не инициализируйте диск. FEL временно исчезнет. Команды записи на SD заблокированы.","Connect the physical SD card read-only? All partitions, including RAW, will be visible. Do not format or initialize the disk. FEL will temporarily disappear. SD write commands are blocked.")}
- if !ro{prompt+="\r\n"+tr("Запись экспериментальна. Не храните единственную копию файлов; сначала проверьте DMA OUT в USB Bulk Benchmark.","Write mode is experimental. Do not store your only copy of files; test DMA OUT in USB Bulk Benchmark first.")}
+ if useSD&&!ro{
+  prompt=tr("ВНИМАНИЕ: экспериментальная запись на физическую SD-карту. Windows может изменить содержимое сразу после подключения, даже без явной записи. Используйте только карту с проверенным резервным образом. Не отключайте кабель и не нажимайте «Вправо» до завершения записи и безопасного извлечения. Продолжить?","WARNING: experimental write access to the physical SD card. Windows may modify its contents immediately upon connection, even without an explicit write. Use only a card with a verified backup image. Do not unplug the cable or hold Right until writes have finished and the disk has been safely ejected. Continue?")
+  prompt+="\r\n"+sviStatus()+" "+tr("Политика не гарантирует блокировку System Volume Information.","The policy does not guarantee blocking System Volume Information.")
+  if sviState()!=2{prompt+="\r\n"+tr("Индексация не отключена или её состояние не подтверждено. Рекомендуется нажать «Нет» и отключить её отдельной кнопкой.","Indexing is not disabled or its status is unverified. We recommend selecting No and disabling it with the separate button.")}
+ }else if !ro{prompt+="\r\n"+tr("Запись экспериментальна. Не храните единственную копию файлов; сначала проверьте DMA OUT в USB Bulk Benchmark.","Write mode is experimental. Do not store your only copy of files; test DMA OUT in USB Bulk Benchmark first.")}
  ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(prompt))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
  if ans!=6||generation!=g||dirty||last.state!="ready"||last.key!=key{return}
+ if requirePolicy&&sviState()!=2{usbTestLine("Windows indexing policy changed; connect again");render();return}
  serial,e:=usbtest.Serial();if e!=nil{usbTestLine(e.Error());render();return}
  resetUSBTest();usbTestSerial=serial;usbTestKey=key;usbTestGeneration=g
- usbTestActive=true;usbSessionMiB=mib;usbSessionReadOnly=ro;usbSessionSD=useSD
+ usbTestActive=true;usbSessionMiB=mib;usbSessionReadOnly=ro;usbSessionSD=useSD;usbSessionRequirePolicy=requirePolicy
  access:="RW";if ro{access="RO"}
- if useSD{usbTestLine(fmt.Sprintf("USB 2.0 HS-capable / SD RO / MMC2 IDMA 50 MHz 4-bit, phase 3/3 / dual 128 KiB buffers / %s",serial))}else{
+ if useSD{usbTestLine(fmt.Sprintf("USB 2.0 HS-capable / SD %s / MMC2 IDMA 50 MHz 4-bit, phase 3/3 / 128 KiB buffers / %s",access,serial));if !ro{usbTestLine(sviStatus())}}else{
  usbTestLine(fmt.Sprintf("USB 2.0 HS-capable / HS double FIFO + DMA IN/OUT (>= 4 KiB; FS/tail PIO) / RAM disk %s / %d x 512 / %s",access,mib*2048,serial))}
  render();maybeStartUSBTest()
 }
@@ -79,14 +86,16 @@ func maybeStartUSBTest(){
   usbTestActive=false;usbTestLine("Cancelled: connection changed");render();return
  }
  usbTestStarted=true;key,serial,fill,mib,ro,useSD:=usbTestKey,usbTestSerial,usbFill,usbSessionMiB,usbSessionReadOnly,usbSessionSD
+ requirePolicy:=usbSessionRequirePolicy
  go func(){
-  ev:=runUSBTest(key,serial,fill,mib,ro,useSD)
+  ev:=runUSBTest(key,serial,fill,mib,ro,useSD,requirePolicy)
   usbTestEvents<-ev
  }()
 }
-func runUSBTest(key,serial string,fill bool,mib int,ro,useSD bool)(out usbTestEvent){
+func runUSBTest(key,serial string,fill bool,mib int,ro,useSD,requirePolicy bool)(out usbTestEvent){
  defer func(){out.at=time.Now()}()
- if useSD{ro=true;fill=false;mib=128}
+ if useSD{fill=false;mib=128}
+ if requirePolicy&&sviState()!=2{out.err=fmt.Errorf("Windows indexing policy changed; RW cancelled");return}
  if fill{var e error;out.benchHash,out.largeHash,e=fel.RAMTestHashes(serial,mib);if e!=nil{out.err=e;return}}
  var code []byte;var e error;if useSD{code,e=usbtest.SDPayload()}else{code,e=usbtest.Payload()};if e!=nil{out.err=e;return}
  inv,e:=winusb.Scan();if e!=nil{out.err=e;return}
@@ -116,12 +125,14 @@ func runUSBTest(key,serial string,fill bool,mib int,ro,useSD bool)(out usbTestEv
   if probeErr!=nil{out.err=probeErr;if closeErr!=nil{out.err=fmt.Errorf("%v; FEL restore: %w",probeErr,closeErr)};return}
   if closeErr!=nil{out.err=closeErr;return}
   if report.IDMA==nil||!report.IDMA.Verified||report.IDMA.Handoff!=1||report.Capacity/512>=1<<32||len(report.Sectors)!=3{
-   out.err=fmt.Errorf("SD read-only handoff unconfirmed; reconnect");return
+   out.err=fmt.Errorf("SD handoff unconfirmed; reconnect");return
   }
+  if !ro&&sd.Bits(report.CSD[:],13,12)!=0{out.err=fmt.Errorf("SD CSD write protection is set; RW refused");return}
   out.sdBlocks=uint32(report.Capacity/512)
   out.sdInfo+=fmt.Sprintf(" | %.2f GB\r\n50 MHz / 4-bit phase 3/3: PIO/IDMA reference and guards PASS | CRC32 LBA0 %08X | LBA16 %08X | LBA2048 %08X",float64(report.Capacity)/1e9,report.Sectors[0].CRC32,report.Sectors[1].CRC32,report.Sectors[2].CRC32)
+  if requirePolicy&&sviState()!=2{out.err=fmt.Errorf("Windows indexing policy changed; RW cancelled; reconnect FEL");return}
   if e=t.SetTimeout(3000);e!=nil{out.err=e;return}
-  out.sent,out.err=fel.LaunchSDMSC(t,v,code,serial,out.sdBlocks,report.RCA&0xffff0000,report.Sectors[0].CRC32)
+  out.sent,out.err=fel.LaunchSDMSC(t,v,code,serial,out.sdBlocks,report.RCA&0xffff0000,report.Sectors[0].CRC32,!ro)
   return
  }
  if e=t.SetTimeout(3000);e!=nil{out.err=e;return}
@@ -151,18 +162,19 @@ func handleUSBTest(){
  }
 }
 func renderUSBTest(){
- visible("usbtestlog",page==5)
+ visible("usbtestlog",page==5);visible("svi",page==5&&usbUseSD)
  for _,n:=range []string{"ramradio","sdradio","ramsize","ramfill","ramro","ramlabel"}{visible(n,page==5)}
  if page==5{
   text("ramradio",tr("RAM-диск","RAM disk"));text("sdradio",tr("SD-карта","SD card"))
   text("ramlabel",tr("Размер:","Size:"));text("ramfill",tr("Заполнить RAM-диск данными","Populate RAM disk with data"));text("ramro",tr("Только чтение","Read-only"))
   idle:=last.state=="ready"&&!dirty&&!operationActive()&&!usbTestSession
   useSD:=usbUseSD;if usbTestActive||usbTestSession{useSD=usbSessionSD}
-  enabled("ramradio",idle);enabled("sdradio",idle);enabled("ramsize",idle&&!useSD);enabled("ramro",idle&&!useSD)
+  enabled("ramradio",idle);enabled("sdradio",idle);enabled("ramsize",idle&&!useSD);enabled("ramro",idle)
+  enabled("svi",!operationActive()&&!usbTestSession);text("svi",tr("System Volume Information…","System Volume Information…"));if useSD&&readDWORDState(sviBackupKey,sviBackupValue)>0{text("svi",tr("Восстановить индексацию…","Restore indexing…"))}
   enabled("ramfill",idle&&!useSD);enabled("ramlabel",!useSD)
   send.Call(controls["ramradio"],0xf1,boolCheck(!useSD),0);send.Call(controls["sdradio"],0xf1,boolCheck(useSD),0)
   send.Call(controls["ramfill"],0xf1,boolCheck(usbFill&&!useSD),0)
-  ro:=usbReadOnly||useSD;if usbTestActive||usbTestSession{ro=usbSessionReadOnly};send.Call(controls["ramro"],0xf1,boolCheck(ro),0)
+  ro:=usbReadOnly;if usbTestActive||usbTestSession{ro=usbSessionReadOnly};send.Call(controls["ramro"],0xf1,boolCheck(ro),0)
 
  }
  if page==5{
@@ -195,5 +207,5 @@ func selectRAMSize(){
 
 func selectUSBMedium(useSD bool){
  if page!=5||operationActive()||usbTestSession||dirty||last.state!="ready"{return}
- usbUseSD=useSD;render()
+ if usbUseSD!=useSD{usbReadOnly=true};usbUseSD=useSD;render()
 }

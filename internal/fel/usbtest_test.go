@@ -44,9 +44,12 @@ func TestSDMSCTerminalOnly(t *testing.T){
  copy(image[0x300c:],serial);binary.LittleEndian.PutUint32(image[0x3020:],0x160890d8);binary.LittleEndian.PutUint32(image[0x3024:],1)
  v:=Version{SoC:A33,Protocol:1,Scratchpad:0x7e00}
  m:=&mock{input:bytes.NewReader(bytes.Join([][]byte{readReply(old),writeReply(),readReply(image)},nil))}
- sent,e:=LaunchSDMSC(m,v,code,serial,242999296,0x13880000,0x160890d8)
+ sent,e:=LaunchSDMSC(m,v,code,serial,242999296,0x13880000,0x160890d8,false)
  if !sent||e==nil||!bytes.HasSuffix(m.output.Bytes(),reqBytes(0x102,0x2000,0)){t.Fatalf("terminal SD dispatch: %v %v",sent,e)}
+ binary.LittleEndian.PutUint32(image[0x3024:],3)
+ m=&mock{input:bytes.NewReader(bytes.Join([][]byte{readReply(old),writeReply(),readReply(image)},nil))}
+ if sent,e=LaunchSDMSC(m,v,code,serial,242999296,0x13880000,0x160890d8,true);!sent||e==nil{t.Fatalf("RW SD dispatch: %v %v",sent,e)}
  m=&mock{input:bytes.NewReader(nil)}
- if _,e=LaunchSDMSC(m,v,code,serial,0,0x13880000,0);e==nil||m.output.Len()!=0{t.Fatal("zero-capacity SD accepted")}
- if _,e=LaunchSDMSC(m,v,code,serial,242999296,1,0);e==nil||m.output.Len()!=0{t.Fatal("invalid RCA accepted")}
+ if _,e=LaunchSDMSC(m,v,code,serial,0,0x13880000,0,false);e==nil||m.output.Len()!=0{t.Fatal("zero-capacity SD accepted")}
+ if _,e=LaunchSDMSC(m,v,code,serial,242999296,1,0,false);e==nil||m.output.Len()!=0{t.Fatal("invalid RCA accepted")}
 }

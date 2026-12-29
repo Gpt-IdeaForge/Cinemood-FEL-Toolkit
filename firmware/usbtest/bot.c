@@ -13,8 +13,15 @@ static void copy(uint8_t*p,const char*s,unsigned n){while(n--)*p++=(uint8_t)*s++
 static unsigned min(unsigned a,unsigned b){return a<b?a:b;}
 static void fail(bot_t*b,uint8_t key,uint8_t asc){b->status=1;b->key=key;b->asc=asc;}
 void bot_init(bot_t*b){zero((uint8_t*)b,sizeof(*b));b->blocks=CFT_DISK_BLOCKS;}
-void bot_medium(bot_t*b,const uint8_t*m,uint32_t blocks){b->medium=m;b->writable=0;b->blocks=blocks;b->external=b->unavailable=0;}
+void bot_medium(bot_t*b,const uint8_t*m,uint32_t blocks){b->medium=m;b->writable=0;b->blocks=blocks;b->external=b->unavailable=b->external_rw=0;}
 void bot_medium_external(bot_t*b,uint32_t blocks,unsigned unavailable){bot_medium(b,0,blocks);b->external=1;b->unavailable=unavailable!=0;}
+void bot_medium_external_rw(bot_t*b,uint32_t blocks,unsigned unavailable){bot_medium_external(b,blocks,unavailable);b->external_rw=1;}
+static unsigned can_write(const bot_t*b){return b->writable||b->external_rw;}
+void bot_write_failed(bot_t*b,uint32_t received,uint32_t committed){
+ if(received>b->host||committed>received)committed=received=0;
+ fail(b,3,0x0c);b->actual=committed;b->wire=received;b->write_blocks=0;b->stall_out=received<b->host;b->unavailable=1;
+ put(b->csw+8,b->host-committed);b->csw[12]=1;
+}
 void bot_read_failed(bot_t*b,uint32_t sent){
  if(sent>b->wire)sent=0;
  fail(b,3,0x11);b->actual=b->wire=sent;b->read_blocks=0;b->stall_in=sent<b->host;b->unavailable=1;
@@ -36,9 +43,11 @@ static uint32_t plan_read(bot_t*b,uint32_t high,uint32_t lba,uint32_t blocks){
  return blocks*CFT_DISK_BLOCK_SIZE;
 }
 static uint32_t plan_write(bot_t*b,uint32_t high,uint32_t lba,uint32_t blocks){
- if(!b->writable){fail(b,7,0x27);return 0;}
+ if(!can_write(b)){fail(b,7,0x27);return 0;}
+ if(b->unavailable){fail(b,2,0x04);return 0;}
  if(!blocks){if(b->host){b->status=2;b->reset_after=1;}return 0;}
  if(high||lba>=b->blocks||blocks>b->blocks-lba){fail(b,5,0x21);return 0;}
+ if(blocks>UINT32_MAX/CFT_DISK_BLOCK_SIZE){fail(b,5,0x24);return 0;}
  b->read_lba=lba;b->write_blocks=1;
  return blocks*CFT_DISK_BLOCK_SIZE;
 }
@@ -61,8 +70,8 @@ static unsigned mode_sense(bot_t*b,const uint8_t*c,unsigned ten){
  if(c[18]!=0||(page!=0&&page!=8&&page!=0x3f)){fail(b,5,0x24);return 0;}
  // No block descriptors. WP follows the session; caching disabled (WCE=0).
  if(page==8||page==0x3f){p[h]=8;p[h+1]=0x12;size+=20;}
- if(ten){p[1]=(uint8_t)(size-2);p[3]=b->writable?0:0x80;return min(size,be16(c+22));}
- p[0]=(uint8_t)(size-1);p[2]=b->writable?0:0x80;return min(size,c[19]);
+ if(ten){p[1]=(uint8_t)(size-2);p[3]=can_write(b)?0:0x80;return min(size,be16(c+22));}
+ p[0]=(uint8_t)(size-1);p[2]=can_write(b)?0:0x80;return min(size,c[19]);
 }
 int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
  if(n!=31||le(c)!=0x43425355u||c[12]&0x7f||c[13]!=0||c[14]<1||c[14]>16)return -1;
@@ -86,8 +95,9 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
   if(!b->host&&(c[19]==0||c[19]==2))b->eject=1;
   break;
  case 0x00:if(b->unavailable)fail(b,2,0x04);break;
- case 0x1e:case 0x35:case 0x91:
-  // Always ready; no mechanical medium, no dirty cache.
+ case 0x1e:break;
+ case 0x35:case 0x91: // No dirty device cache; failed medium must not acknowledge flush.
+  if(b->unavailable)fail(b,2,0x04);
   break;
  case 0x1a:size=mode_sense(b,c,0);break;
  case 0x5a:size=mode_sense(b,c,1);break;
@@ -122,7 +132,7 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
  case 0xaa:size=plan_write(b,0,be(c+17),be(c+21));break;
  case 0x8a:size=plan_write(b,be(c+17),be(c+21),be(c+25));break;
  case 0x15:case 0x55:case 0x04:case 0x41:case 0x93:case 0x42:
-  if(b->writable)fail(b,5,0x20);else fail(b,7,0x27);break; // unsupported mutation, never touch medium
+  if(can_write(b))fail(b,5,0x20);else fail(b,7,0x27);break; // unsupported mutation, never touch medium
  default:fail(b,5,0x20);break;
  }
  // Accept writes ONLY with an exact direction/length match. A malformed

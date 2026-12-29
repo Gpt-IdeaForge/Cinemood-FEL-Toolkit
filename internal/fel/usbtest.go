@@ -27,10 +27,10 @@ func LaunchUSBTest(rw io.ReadWriter,v Version,code []byte,serial string,fill boo
  return launchUSBImage(rw,image)
 }
 
-// LaunchSDMSC has no writable option. The separate payload receives only
-// the verified physical card block count, RCA, expected LBA0 CRC and serial.
-func LaunchSDMSC(rw io.ReadWriter,v Version,code []byte,serial string,blocks,rca,crc0 uint32)(bool,error){
- if !v.Supported()||v.Scratchpad!=0x7e00||len(code)<32||len(code)>0x3000||len(serial)!=19||serial[:3]!="C4T"||blocks<32768||rca==0||rca&0xffff!=0{return false,fmt.Errorf("invalid A33 read-only SD MSC image/configuration")}
+// LaunchSDMSC defaults to RO; only an explicitly approved writable session sets bit 1.
+// The separate payload receives verified physical card block count, RCA, CRC and serial.
+func LaunchSDMSC(rw io.ReadWriter,v Version,code []byte,serial string,blocks,rca,crc0 uint32,writable bool)(bool,error){
+ if !v.Supported()||v.Scratchpad!=0x7e00||len(code)<32||len(code)>0x3000||len(serial)!=19||serial[:3]!="C4T"||blocks<32768||rca==0||rca&0xffff!=0{return false,fmt.Errorf("invalid A33 SD MSC image/configuration")}
  for _,c:=range serial[3:]{if !(c>='0'&&c<='9'||c>='A'&&c<='F'){return false,fmt.Errorf("invalid USB session serial")}}
  image:=make([]byte,usbTestSize);copy(image,code)
  binary.LittleEndian.PutUint32(image[0x3000:],0x37434453)
@@ -38,7 +38,7 @@ func LaunchSDMSC(rw io.ReadWriter,v Version,code []byte,serial string,blocks,rca
  binary.LittleEndian.PutUint32(image[0x3008:],rca)
  copy(image[0x300c:],serial)
  binary.LittleEndian.PutUint32(image[0x3020:],crc0)
- binary.LittleEndian.PutUint32(image[0x3024:],1) // no writable bit
+ flags:=uint32(1);if writable{flags|=2};binary.LittleEndian.PutUint32(image[0x3024:],flags)
  return launchUSBImage(rw,image)
 }
 func launchUSBImage(rw io.ReadWriter,image []byte)(sent bool,err error){

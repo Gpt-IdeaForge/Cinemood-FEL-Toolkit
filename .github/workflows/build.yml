@@ -45,7 +45,7 @@ jobs:
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/sdidma/test_idma.c -o /tmp/test-sdidma
           /tmp/test-sdidma
           gcc -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -ffreestanding -fsyntax-only firmware/sdidma/idma.c
-      - name: Test physical read-only SD BOT and DMA bank bounds
+      - name: Test physical SD RO/RW BOT and DMA bank bounds
         run: |
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/bot.c firmware/usbtest/test_sdmedia.c -o /tmp/test-sdmedia
           /tmp/test-sdmedia
@@ -54,7 +54,7 @@ jobs:
         run: |
           base64 -d internal/usbtest/dram_init.b64 > /tmp/dram-init.bin
           echo "8620117b677535a4164ffef92d5aa8a35b9b2f9968a47385330295b99f5f6174  /tmp/dram-init.bin" | sha256sum --check
-      - name: Build ARM SRAM RAM disk and read-only SD gadgets
+      - name: Build ARM SRAM RAM disk and SD gadgets
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi
@@ -152,4 +152,4 @@ jobs:
           gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Cinemood FEL Toolkit $tag" --prerelease \
-            --notes "Experimental SD USB Mass Storage read-only: verified 50 MHz 4-bit phase 3/3 handoff, two 128 KiB DMA banks, original RAM disk retained. No SD writes or voltage changes. Hardware validation pending. / Экспериментальный USB Mass Storage SD только чтение: проверка 50 МГц / 4 бита, фазы 3/3, два буфера DMA по 128 КиБ, RAM-диск сохранён. Без записи SD и смены напряжения. Требуется аппаратная проверка."
+            --notes "Experimental SD write access, default RO, write-through MMC2 IDMA, Windows removable-drive indexing policy with restoration. SD RW requires hardware validation; use verified backups. RAM disk retained. / Экспериментальная запись SD, по умолчанию RO, MMC2 IDMA с подтверждением записи, настройка индексации Windows с восстановлением. Запись SD требует аппаратной проверки; используйте резервные копии. RAM-диск сохранён."

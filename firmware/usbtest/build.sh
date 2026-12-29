@@ -17,7 +17,7 @@ pathlib.Path('../../internal/usbtest/payload.b64').write_text(base64.b64encode(d
 print(f'USB RAM disk payload: {len(data)} bytes')
 PY
 
-# Separate, read-only SD gadget, with no RAM formatting or SD write code.
+# Separate SD gadget, with explicit writable session flag and no RAM formatting.
 arm-none-eabi-gcc -DCFT_SD_MSC -mcpu=cortex-a7 -mthumb -mfloat-abi=soft -mno-unaligned-access -Oz -flto -fno-inline-functions-called-once -ffreestanding -fno-builtin -fno-stack-protector \
   -fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -nostdlib \
   -Wall -Wextra -Werror -Wno-misleading-indentation -Wl,--gc-sections,--build-id=none,-T,usb.ld \
@@ -29,5 +29,5 @@ import base64,pathlib,sys
 data=pathlib.Path(sys.argv[1]).read_bytes()
 assert 0<len(data)<=0x3000
 pathlib.Path('../../internal/usbtest/sdmsc.b64').write_text(base64.b64encode(data).decode()+'\n')
-print(f'USB SD read-only payload: {len(data)} bytes')
+print(f'USB SD payload: {len(data)} bytes')
 PY2

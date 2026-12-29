@@ -43,6 +43,24 @@ int main(void){
   cbw(c,writes[i],512,0,16);assert(!bot_plan(&b,c,31)&&b.status==1&&b.stall_out&&!b.write_blocks&&!bot_write_payload(&b,0,512));
  }
  cbw(c,0x2f,0,0,10);assert(!bot_plan(&b,c,31)&&b.status==1);
- puts("PASS: physical SD capacity, 32-bit LBA, write rejection, partial failure residue, two DMA bank bounds");
+ /* External RW never maps a card LBA to a RAM pointer. Strict BOT
+  * validation and a separate bounded staging window are used instead. */
+ bot_medium_external_rw(&b,blocks,0);
+ cbw(c,0x1a,24,1,6);c[17]=0x3f;c[19]=24;assert(!bot_plan(&b,c,31)&&!(b.data[2]&0x80));
+ cbw(c,0x2a,1024,0,10);be(c+17,blocks-2);c[23]=2;assert(!bot_plan(&b,c,31)&&!b.status&&b.write_blocks&&b.read_lba==blocks-2&&!bot_write_payload(&b,0,512));
+ bot_write_failed(&b,1024,512);assert(b.status==1&&b.key==3&&b.asc==0x0c&&!b.stall_out&&le(b.csw+8)==512&&b.csw[12]==1);
+ cbw(c,0x35,0,0,10);assert(!bot_plan(&b,c,31)&&b.status==1);
+ bot_medium_external_rw(&b,blocks,0);
+ cbw(c,0x2a,512,0,10);be(c+17,blocks);c[23]=1;assert(!bot_plan(&b,c,31)&&b.status==1&&!b.write_blocks);
+ cbw(c,0xaa,512,0,12);be(c+21,0x800000u);assert(!bot_plan(&b,c,31)&&b.status==1&&!b.write_blocks);
+ cbw(c,0x2a,512,1,10);c[23]=1;assert(!bot_plan(&b,c,31)&&b.status==2&&!b.write_blocks);
+ cbw(c,0x2a,1024,0,10);c[23]=1;assert(!bot_plan(&b,c,31)&&b.status==2&&!b.write_blocks);
+ cbw(c,0x42,512,0,10);assert(!bot_plan(&b,c,31)&&b.status==1&&!b.write_blocks);
+ assert(SD_MSC_BUF1+SD_MSC_WINDOW<=SD_MSC_WRITE&&SD_MSC_WRITE+SD_MSC_WINDOW<=SD_DESC);
+ assert(sd_descriptors(d,SD_MSC_WRITE,SD_MSC_WINDOW)==4);
+ assert(sd_write_chunk(0,512)==512&&sd_write_chunk(0,SD_MSC_WINDOW*2)==SD_MSC_WINDOW);
+ assert(sd_write_chunk(SD_MSC_WINDOW-512,SD_MSC_WINDOW+512)==512&&sd_write_chunk(SD_MSC_WINDOW,SD_MSC_WINDOW+512)==512);
+ assert(sd_write_chunk(512,512)==0);
+ puts("PASS: physical SD RO/RW BOT, 32-bit LBA, bounds, write failure residue, DMA windows");
  return 0;
 }

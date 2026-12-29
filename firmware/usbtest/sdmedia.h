@@ -7,6 +7,12 @@
 #define SD_MSC_SECTORS (SD_MSC_WINDOW/512u)
 #define SD_MSC_BUF0 0x49100000u
 #define SD_MSC_BUF1 0x49200000u
+#define SD_MSC_WRITE 0x49300000u
+/* Stage only one bounded window before any card write. */
+static inline uint32_t sd_write_chunk(uint32_t off,uint32_t total){
+ if(off>=total)return 0;
+ uint32_t n=SD_MSC_WINDOW-(off&(SD_MSC_WINDOW-1));return n<total-off?n:total-off;
+}
 typedef struct {uint32_t lba,blocks;unsigned ready;} sd_slot;
 static inline uint32_t sd_window_start(uint32_t lba){return lba&~(SD_MSC_SECTORS-1);}
 static inline uint32_t sd_window_blocks(uint32_t blocks,uint32_t start){
@@ -20,9 +26,10 @@ static inline uint32_t sd_slot_bytes(const sd_slot*s,uint32_t lba,uint32_t off,u
  uint32_t avail=(s->blocks-(lba-s->lba))*512u-off;
  return avail<remaining?avail:remaining;
 }
-int sdmedia_init(uint32_t blocks,uint32_t rca,uint32_t crc0);
+int sdmedia_init(uint32_t blocks,uint32_t rca,uint32_t crc0,unsigned writable);
 void sdmedia_poll(void);
-void sdmedia_shutdown(void);
+int sdmedia_shutdown(void);
+int sdmedia_write(uint32_t lba,uint32_t bytes);
 unsigned sdmedia_fault(void);
 unsigned sdmedia_fatal(void);
 /* Return a pointer only in a completed bank. Zero means pending or fault.

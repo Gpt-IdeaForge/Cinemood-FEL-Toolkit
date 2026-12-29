@@ -36,6 +36,6 @@ func BulkPayload()([]byte,error){
 var sdEncoded string
 func SDPayload()([]byte,error){
  b,e:=base64.StdEncoding.DecodeString(strings.TrimSpace(sdEncoded))
- if e!=nil||len(b)<32||len(b)>0x3000{return nil,fmt.Errorf("read-only SD MSC firmware not built or invalid")}
+ if e!=nil||len(b)<32||len(b)>0x3000{return nil,fmt.Errorf("SD MSC firmware not built or invalid")}
  return b,nil
 }
