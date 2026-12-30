@@ -60,7 +60,7 @@ func TestNativeDialogFontLayout(t *testing.T){
  defer releaseDC.Call(0,dc)
  for _,en:=range []bool{false,true}{
   english=en
-  for _,state:=range []string{"none","ready","adb","adb_server","adb_auth","adb_driver","adb_offline","adb_multiple","unknown","driver","openerror","error","scanerror","multiple","unsupported","transition"}{
+  for _,state:=range []connectionState{"none","ready","adb","adb_server","adb_auth","adb_driver","adb_offline","adb_multiple","unknown","driver","openerror","error","scanerror","multiple","unsupported","transition"}{
    v:=viewFor(result{state:state,detail:"USB VID 1F3A PID EFE8 | Sample device / RSB status 0x00000000"})
    u:=func(n int)int{return units(n,layoutDPI)}
    w,h:=u(650),u(470)

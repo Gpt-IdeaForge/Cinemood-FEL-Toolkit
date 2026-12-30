@@ -35,7 +35,7 @@ var(
  powerError string
 )
 
-func felKey(d winusb.Device)string{return d.Instance+"|"+d.Service+"|"+strings.Join(d.GUIDs,",")}
+func felKey(d winusb.Device)string{return winusb.FELKey(d)}
 
 func powerBody()string{
  if powerKind=="poweroff"{return tr("Отправляем команду выключения PMIC…\r\nНе отключайте USB до завершения операции.","Sending the PMIC power-off command…\r\nDo not unplug USB until the operation completes.")}
@@ -82,7 +82,7 @@ func formatPowerLog()string{
  return b.String()
 }
 func queuePower(kind string){
- if (kind=="monitor"&&page!=3)||(kind!="monitor"&&page!=2)||dirty||last.state!="ready"||operationActive(){return}
+ if (kind=="monitor"&&page!=3)||(kind!="monitor"&&page!=2)||!canUseFEL(){return}
  powerKind=kind;powerKey=last.key;powerGeneration=generation
  powerStarted=false;powerStopping=false;powerError=""
  if kind=="monitor"{clearPowerHistory()}
@@ -91,9 +91,10 @@ func queuePower(kind string){
 }
 func maybeStartPower(){
  if powerKind==""||powerStarted||busy{return}
- if dirty||(powerKind=="monitor"&&page!=3)||(powerKind!="monitor"&&page!=2)||generation!=powerGeneration||last.state!="ready"||last.key!=powerKey{
+ if !felAvailable()||(powerKind=="monitor"&&page!=3)||(powerKind!="monitor"&&page!=2)||generation!=powerGeneration||last.state!="ready"||last.key!=powerKey{
   powerKind="";powerStopping=false;render();return
  }
+ if e:=beginProtected("Power "+powerKind);e!=nil{powerKind="";powerError=e.Error();render();return}
  ctx,cancel:=context.WithCancel(context.Background())
  powerCancel=cancel;powerStarted=true
  key,kind:=powerKey,powerKind
@@ -119,14 +120,10 @@ func stopMonitor(){
 }
 
 func runPower(ctx context.Context,key,kind string)(out powerEvent){
- inv,e:=winusb.Scan();if e!=nil{out.err=e;return}
- if len(inv.FEL)!=1||felKey(inv.FEL[0])!=key{out.err=fmt.Errorf("FEL device changed; reconnect and try again");return}
  if ctx.Err()!=nil{return}
- t,e:=winusb.OpenExclusive(inv.FEL[0]);if e!=nil{out.err=e;return}
+ t,v,retry,e:=openFELSession(key)
+ if e!=nil{out.err=e;out.blocked=!retry;return}
  defer t.Close()
- v,e:=fel.QueryVersion(t)
- if e!=nil{out.err=e;out.blocked=true;return}
- if !v.Supported(){out.err=fmt.Errorf("unsupported SoC or FEL protocol");return}
  if ctx.Err()!=nil{return}
  m,e:=fel.NewMMIO(t,v)
  if e!=nil{out.err=e;out.blocked=true;return}
@@ -164,11 +161,13 @@ func handlePowerEvents(){
    kind:=powerKind
    powerKind="";powerStarted=false;powerStopping=false
    if powerCancel!=nil{powerCancel();powerCancel=nil}
-   if closingAfterPower{destroyWindow.Call(mainWindow);return}
    if ev.err!=nil{powerError=ev.err.Error()}
+   finishProtected(ev.blocked||ev.sent&&ev.err!=nil,powerError)
+   if closingAfterPower{destroyWindow.Call(mainWindow);return}
+   dirty=true
    if ev.sent{
     // Do not continue to show a stale FEL connection during a reset.
-    page=1;last=result{};dirty=true;lastError=""
+    page=1;last=result{};dirty=true
     message:=tr("Команда выключения отправлена.","Power-off command sent.")
     if kind=="restart"{message=tr("Команда перезагрузки отправлена.","Reboot command sent.")}
     if ev.err!=nil{message+=tr("\r\nПодтверждение потеряно, возможно из-за отключения USB.","\r\nAcknowledgement lost, possibly due to USB disconnect.")}
@@ -183,9 +182,7 @@ func handlePowerEvents(){
     // Do not issue even a VERSION request after a partial protocol transfer
     // until the user reconnects the device.
     page=1
-    if generation==powerGeneration{
-     last=result{state:"error",key:powerKey,detail:powerError};lastError=powerKey;dirty=false
-    }
+    last=result{state:stateBlocked,key:powerKey,detail:powerError}
    }else if ev.err!=nil&&kind!="monitor"{
     msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(ev.err.Error()))),uintptr(unsafe.Pointer(w(tr("Команда не отправлена","Command not sent")))),0x30)
    }

@@ -20,15 +20,15 @@ func mscEjectBody()string{
  return mscEjectNotice
 }
 func mscEjectAllowed(r result,launchSerial string)bool{
- if r.state!="usbtest"||winusb.USBTestSerial(r.key)==""||!strings.EqualFold(r.driver,"USBSTOR")||r.problem!=0{return false}
+ if (r.state!=stateMSC&&r.state!=stateMSCParent&&r.state!=stateMSCParentTimeout)||winusb.USBTestSerial(r.key)==""||!strings.EqualFold(r.driver,"USBSTOR")||r.problem!=0{return false}
  return launchSerial==""||strings.EqualFold(winusb.USBTestSerial(r.key),launchSerial)
 }
 func queueMSCEject(){
- if (page!=1&&page!=5)||dirty||operationActive()||mscEjectWaiting||!mscEjectAllowed(last,usbTestSerial){return}
+ if (page!=1&&page!=5)||dirty||busy||operationActive()||mscEjectWaiting||!mscEjectAllowed(last,usbTestSerial){return}
  g,key:=generation,last.key
  prompt:=tr("Завершить Mass Storage и вернуться в FEL? Закройте USB Image Tool, окна диска и другие программы, остановите копирование. Windows должна разрешить безопасное извлечение. RAM-диск будет потерян. Если диск занят, операция не выполняется.","Finish Mass Storage and return to FEL? Close USB Image Tool, disk windows and other programs; stop copying. Windows must permit safe removal. RAM disk data will be lost. If the disk is busy, the operation will not proceed.")
  ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(prompt))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
- if ans!=6||g!=generation||dirty||operationActive()||last.key!=key||!mscEjectAllowed(last,usbTestSerial){return}
+ if ans!=6||g!=generation||dirty||busy||operationActive()||last.key!=key||!mscEjectAllowed(last,usbTestSerial){return}
  mscEjectActive=true;mscEjectNotice="";mscEjectKey=key
  // Invalidate any result already being collected by the background scanner.
  generation++;advancePending=false
@@ -63,7 +63,7 @@ func observeMSCEject(r result){
  if r.state=="ready"{
   if mscEjectWaiting&&page==5{usbTestLine(tr("FEL подтверждён.","FEL verified."))}
   mscEjectWaiting=false;mscEjectNotice="";mscEjectKey=""
- }else if r.state=="usbtest"&&mscEjectKey!=""&&!strings.EqualFold(r.key,mscEjectKey){
-  mscEjectWaiting=false;mscEjectNotice="";mscEjectKey=""
+ }else if (r.state==stateMSC||r.state==stateMSCParent)&&mscEjectKey!=""&&!strings.EqualFold(r.key,mscEjectKey){
+  mscEjectWaiting=false;mscEjectNotice=tr("Обнаружен другой USB-диск; возврат прежнего устройства не подтверждён.","A different USB disk appeared; return of the previous device is unconfirmed.")
  }
 }

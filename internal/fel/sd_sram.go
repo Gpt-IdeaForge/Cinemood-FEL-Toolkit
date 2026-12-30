@@ -44,7 +44,7 @@ func(m *MMIO) runSDHelper(code,config []byte)(result []byte,elapsed time.Duratio
    b,e=readMemory(m.rw,address,size)
    if e==nil&&!bytes.Equal(b,old){e=fmt.Errorf("SD SRAM restore mismatch")}
   }
-  if e!=nil{m.failed=true;err=fmt.Errorf("SD SRAM restore: %w",e)}
+  if e!=nil{m.failed=true;err=fmt.Errorf("SD SRAM restore: %w (previous: %v)",e,err)}
  }()
  if e=writeMemory(m.rw,address,image);e!=nil{m.failed=true;return nil,0,e}
  got,e:=readMemory(m.rw,address,size)

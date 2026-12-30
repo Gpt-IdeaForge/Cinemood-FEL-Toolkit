@@ -33,18 +33,36 @@ func TestBulkIdentity(t *testing.T){
 }
 
 func TestMSCEjectTargetAndFELReturn(t *testing.T){
- d:=Device{Instance:"USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF",Service:"USBSTOR",Started:true,StatusKnown:true}
+ d:=Device{Instance:"USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF",Service:"USBSTOR",Started:true,StatusKnown:true,Location:"PORT-A"}
  inv:=Inventory{USBTest:[]Device{d}}
  if got,e:=ejectTarget(inv,d.Instance);e!=nil||got.Instance!=d.Instance{t.Fatalf("target %+v %v",got,e)}
  for _,bad:=range []Inventory{{},{USBTest:[]Device{d,d}},{USBTest:[]Device{d},FEL:[]Device{{}}},{USBTest:[]Device{d},Bulk:[]Device{{}}}}{
   if _,e:=ejectTarget(bad,d.Instance);e==nil{t.Fatal("ambiguous eject accepted")}
  }
  if _,e:=ejectTarget(inv,"USB\\VID_1209&PID_0001\\C4T1111111111111111");e==nil{t.Fatal("wrong serial accepted")}
- inv.FEL=[]Device{{}}
+ inv.FEL=[]Device{{Location:"PORT-A"}}
  if !ConflictingMSC(inv){t.Fatal("active MSC mistaken for stale node")}
  d.Problem=47;d.Started=false;inv.USBTest=[]Device{d}
  if !ConfirmedEjectedMSC(d)||ConflictingMSC(inv){t.Fatal("confirmed ejected node blocks FEL")}
  if _,e:=ejectTarget(Inventory{USBTest:[]Device{d}},d.Instance);e==nil{t.Fatal("inactive device ejected again")}
  d.StatusKnown=false;inv.USBTest=[]Device{d}
  if !ConflictingMSC(inv){t.Fatal("unconfirmed node ignored")}
+}
+
+func TestSelectFELAttachment(t *testing.T){
+ d:=Device{Instance:"USB\\VID_1F3A&PID_EFE8\\A",Location:"PORT-A",Service:"WinUSB",Started:true,StatusKnown:true}
+ key:=FELKey(d)
+ inv:=Inventory{FEL:[]Device{d}}
+ if _,e:=SelectFEL(inv,key);e!=nil{t.Fatal(e)}
+ inv.USBTest=[]Device{{Instance:"USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF",Location:"PORT-A",Problem:47,StatusKnown:true}}
+ if _,e:=SelectFEL(inv,key);e!=nil{t.Fatal(e)}
+ inv.USBTest[0].Location="PORT-B"
+ if _,e:=SelectFEL(inv,key);e==nil{t.Fatal("different ejected port ignored")}
+ inv.USBTest[0].Location=""
+ if _,e:=SelectFEL(inv,key);e==nil{t.Fatal("unknown ejected port ignored")}
+ inv.USBTest=nil
+ inv.FEL[0].Location="PORT-B"
+ if _,e:=SelectFEL(inv,key);e==nil{t.Fatal("changed port accepted")}
+ inv.FEL=[]Device{d,d}
+ if _,e:=SelectFEL(inv,key);e==nil{t.Fatal("multiple FEL devices accepted")}
 }

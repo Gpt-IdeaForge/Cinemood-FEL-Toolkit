@@ -53,7 +53,7 @@ func TestNoCardFailureAndRestore(t *testing.T){
  for off,v:=range map[int]uint32{0:magic,4:3,8:8,32:0x100}{binary.LittleEndian.PutUint32(image[off:],v)}
  for _,fail:=range []bool{false,true}{
   b:=&fakeBus{regs:map[uint32]uint32{fields[0].addr:0x77777777,fields[1].addr:0x77777777},image:image,failRestore:fail}
-  _,e:=PrepareMSC(b)
+  _,e:=PrepareMSC(b,false)
   init,ok:=e.(*InitFailure)
   if fail{if e==nil||ok{t.Fatalf("failed restore treated as recoverable: %v",e)};continue}
   if !ok||!NoCardResponse(init.Command,init.Status,init.RINT){t.Fatalf("no card not classified: %v",e)}
@@ -62,4 +62,19 @@ func TestNoCardFailureAndRestore(t *testing.T){
  b:=&fakeBus{regs:map[uint32]uint32{fields[0].addr:0x77777777,fields[1].addr:0x77777777},image:image}
  if v,e:=Probe(b);e!=nil||!NoCardResponse(v.Command,v.Status,v.RINT){t.Fatalf("diagnostics should return card status without transport failure: %+v %v",v,e)}
  if NoCardResponse(17,3,0x100)||NoCardResponse(8,3,0x80)||NoCardResponse(8,0,0){t.Fatal("wrongly diagnosed no response")}
+}
+
+func TestWriteProtectedMSCBeforeHandoff(t *testing.T){
+ for _,fail:=range []bool{false,true}{
+  image:=resultImage()
+  binary.LittleEndian.PutUint32(image[48:],0x13880000)
+  binary.LittleEndian.PutUint32(image[76:],0x2000)
+  b:=&fakeBus{regs:map[uint32]uint32{fields[0].addr:0x77777777,fields[1].addr:0x77777777},image:image,failRestore:fail}
+  _,e:=PrepareMSC(b,true)
+  if e==nil||RecoverableMSCError(e)==fail{t.Fatalf("write protection/restore classification: %v",e)}
+  if !fail{
+   if _,ok:=e.(*CardRejected);!ok{t.Fatalf("expected card rejection: %v",e)}
+   for i,f:=range fields{want:=uint32(0);if i<2{want=0x77777777};if b.regs[f.addr]!=want{t.Fatalf("register %x not restored",f.addr)}}
+  }
+ }
 }

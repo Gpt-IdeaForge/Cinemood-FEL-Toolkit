@@ -80,11 +80,24 @@ var fields=[]field{
  {0x01c202c0,gateBit,gateBit},
  {0x01c20090,0xffffffff,0x8002000e},
 }
-func Probe(b Bus)(Result,error){return probeMode(b,false)}
+func Probe(b Bus)(Result,error){return probeMode(b,false,false)}
 // PrepareMSC only leaves MMC2 enabled after the short verified High Speed
-// handoff. Caller must immediately launch the read-only terminal firmware.
-func PrepareMSC(b Bus)(Result,error){return probeMode(b,true)}
-func probeMode(b Bus,msc bool)(r Result,err error){
+// handoff. Caller must immediately launch the selected terminal firmware.
+func PrepareMSC(b Bus,writable bool)(Result,error){return probeMode(b,true,writable)}
+// CardRejected is produced before terminal handoff. The deferred MMC
+// restoration must also succeed; otherwise its error replaces this type.
+type CardRejected struct{ Reason string }
+func (e *CardRejected) Error()string{return e.Reason}
+func RecoverableMSCError(err error)bool{
+ switch err.(type){case *InitFailure,*CardRejected:return true}
+ return false
+}
+func validateMSCCard(r Result,writable bool)error{
+ if writable&&Bits(r.CSD[:],13,12)!=0{return &CardRejected{"SD CSD write protection is set; RW refused before handoff"}}
+ if r.Capacity/512<32768||r.Capacity/512>=1<<32||r.RCA&0xffff0000==0||len(r.Sectors)!=3{return &CardRejected{"SD capacity, RCA or reference sectors not supported"}}
+ return nil
+}
+func probeMode(b Bus,msc,writable bool)(r Result,err error){
  code,e:=base64.StdEncoding.DecodeString(probe);if e!=nil{return r,e}
  var old [7]uint32
  for i,f:=range fields{old[i],e=b.Read32(f.addr);if e!=nil{return r,e}}
@@ -99,7 +112,7 @@ func probeMode(b Bus,msc bool)(r Result,err error){
   for _,i:=range []int{5,6,4,0,1,2,3}{
    if x:=b.Write32(fields[i].addr,old[i]);x!=nil{err=fmt.Errorf("MMC2 restore: %w (previous result: %v)",x,err);return}
    got,x:=b.Read32(fields[i].addr)
-   if x!=nil||got!=old[i]{err=fmt.Errorf("MMC2 restore verification failed at 0x%08X: %v",fields[i].addr,x);return}
+   if x!=nil||got!=old[i]{err=fmt.Errorf("MMC2 restore verification failed at 0x%08X: %v (previous result: %v)",fields[i].addr,x,err);return}
   }
  }()
  changed=true
@@ -133,6 +146,7 @@ func probeMode(b Bus,msc bool)(r Result,err error){
  time.Sleep(250*time.Millisecond)
  data,e:=b.RunSDProbe(code);if e!=nil{return r,e}
  r,e=parse(data);if e!=nil{return r,e};if r.Status!=0{if msc{return r,&InitFailure{Command:r.Command,Status:r.Status,RINT:r.RINT}};return r,nil}
+ if msc{if e=validateMSCCard(r,writable);e!=nil{return r,e}}
  if extra,ok:=b.(extraBus);ok{
   e=extendMode(&r,extra,msc)
  }

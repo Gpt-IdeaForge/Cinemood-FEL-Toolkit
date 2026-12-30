@@ -27,6 +27,8 @@ const AndroidClassGUID = "{3F966BD9-FA04-4EC5-991C-D326973B5128}"
 
 type Device struct {
  Instance, Service, Name string
+ Location string // canonical USB location path, not a drive letter
+ DiskPresent bool // verified active descendant disk interface
  HardwareID string
  GUIDs []string
  Problem uint32
@@ -36,9 +38,25 @@ type Inventory struct { FEL, ADB, Unknown, USBTest, Bulk []Device }
 // A confirmed ejected PnP node can remain present briefly during FEL
 // re-enumeration. Never ignore a started device or unknown node status.
 func ConfirmedEjectedMSC(d Device)bool{return d.StatusKnown&&!d.Started&&d.Problem==47}
+// A location path identifies a physical attachment, not the board itself.
+func SamePort(a,b string)bool{return a!=""&&b!=""&&strings.EqualFold(a,b)}
+func FELKey(d Device)string{return strings.ToUpper(d.Instance)+"|"+strings.ToUpper(d.Location)}
 func ConflictingMSC(inv Inventory)bool{
- for _,d:=range inv.USBTest{if len(inv.FEL)+len(inv.Bulk)!=1||!ConfirmedEjectedMSC(d){return true}}
+ var target Device
+ if len(inv.FEL)+len(inv.Bulk)==1{
+  if len(inv.FEL)==1{target=inv.FEL[0]}else{target=inv.Bulk[0]}
+ }
+ for _,d:=range inv.USBTest{
+  if !ConfirmedEjectedMSC(d)||!SamePort(d.Location,target.Location){return true}
+ }
  return false
+}
+// All operations that can change SRAM/registers use the same unique-target check.
+func SelectFEL(inv Inventory,key string)(Device,error){
+ if len(inv.FEL)!=1||len(inv.Bulk)!=0||ConflictingMSC(inv){return Device{},fmt.Errorf("FEL connection ambiguous or unavailable")}
+ d:=inv.FEL[0]
+ if FELKey(d)!=key||!strings.EqualFold(d.Service,"WinUSB")||!d.StatusKnown||!d.Started||d.Problem!=0{return Device{},fmt.Errorf("selected FEL connection changed or is not started")}
+ return d,nil
 }
 func ejectTarget(inv Inventory,instance string)(Device,error){
  if USBTestSerial(instance)==""||len(inv.USBTest)!=1||len(inv.FEL)!=0||len(inv.Bulk)!=0{return Device{},fmt.Errorf("no unique Cinemood USB disk selected")}

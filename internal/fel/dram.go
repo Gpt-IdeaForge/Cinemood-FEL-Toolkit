@@ -58,7 +58,12 @@ func PrepareDRAM(rw io.ReadWriter,v Version,code []byte,mib int)(string,error){
   image:=make([]byte,0x1100);copy(image,code)
   if e=writeMemory(rw,start,image);e!=nil{return profile,e}
   got,e:=readMemory(rw,start,0x1100);if e!=nil{return profile,e}
-  if !bytes.Equal(image,got){return profile,fmt.Errorf("DRAM helper readback mismatch; no execution")}
+  if !bytes.Equal(image,got){
+   if e=writeMemory(rw,start,old);e!=nil{return profile,fmt.Errorf("DRAM helper readback mismatch; SRAM restore: %w",e)}
+   restored,e:=readMemory(rw,start,0x1100);if e!=nil{return profile,fmt.Errorf("DRAM helper readback mismatch; SRAM restore verification: %w",e)}
+   if !bytes.Equal(old,restored){return profile,fmt.Errorf("DRAM helper readback mismatch; SRAM restoration mismatch")}
+   return profile,fmt.Errorf("DRAM helper readback mismatch; no execution; SRAM restored")
+  }
   if _,e=execute(rw,start);e!=nil{return profile,fmt.Errorf("DRAM helper execution uncertain: %w",e)}
   raw,e:=readMemory(rw,0x3000,64);if e!=nil{return profile,e}
   if binary.LittleEndian.Uint32(raw)!=0x44524131||binary.LittleEndian.Uint32(raw[60:])!=0x444f4e45{return profile,fmt.Errorf("DRAM result marker missing; cold reset required")}
@@ -67,8 +72,10 @@ func PrepareDRAM(rw io.ReadWriter,v Version,code []byte,mib int)(string,error){
   if !bytes.Equal(old,got){return profile,fmt.Errorf("DRAM SRAM restoration mismatch")}
   if binary.LittleEndian.Uint32(raw[4:])!=0||binary.LittleEndian.Uint32(raw[8:])!=8{return profile,fmt.Errorf("DRAM training failed, status=%d stage=%d",binary.LittleEndian.Uint32(raw[4:]),binary.LittleEndian.Uint32(raw[8:]))}
   m,e=NewMMIO(rw,v);if e!=nil{return profile,e}
-  warm,e:=matchDRAM(m,warmDRAM);if e!=nil{return profile,e}
-  if e=m.Close();e!=nil{return profile,e}
+  warm,e:=matchDRAM(m,warmDRAM)
+  closeErr:=m.Close()
+  if e!=nil{if closeErr!=nil{return profile,fmt.Errorf("%v; FEL restore: %w",e,closeErr)};return profile,e}
+  if closeErr!=nil{return profile,closeErr}
   if !warm{return profile,fmt.Errorf("DRAM training readback mismatch")}
   mode="DRAM initialized"
  }

@@ -208,7 +208,7 @@ func layoutUI(){
   detailHeight:measure(dc,font,v.detail,inner),
   titleHeight:measure(dc,titleFont,v.heading,inner),
   bodyHeight:measure(dc,font,v.body,inner),
-  operations:page>1,tool:page,adb:v.adbAction,link:v.linkURL!="",log:renderedLog,msc:page==1&&(last.state=="usbtest"||mscEjectActive||mscEjectWaiting)}
+  operations:page>1,tool:page,adb:v.adbAction,link:v.linkURL!="",log:renderedLog,msc:page==1&&(last.state==stateMSC||last.state==stateMSCParent||last.state==stateMSCParentTimeout||mscEjectActive||mscEjectWaiting)}
  releaseDC.Call(mainWindow,dc)
  plan:=makeLayout(s)
  for name,r:=range plan{

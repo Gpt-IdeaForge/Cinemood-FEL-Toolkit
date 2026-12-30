@@ -30,6 +30,7 @@ var (
  listSize=cfg.NewProc("CM_Get_Device_Interface_List_SizeW")
  listPaths=cfg.NewProc("CM_Get_Device_Interface_ListW")
  nodeStatus=cfg.NewProc("CM_Get_DevNode_Status")
+ nodeParent=cfg.NewProc("CM_Get_Parent")
  initialize=usb.NewProc("WinUsb_Initialize")
  free=usb.NewProc("WinUsb_Free")
  queryInterface=usb.NewProc("WinUsb_QueryInterfaceSettings")
@@ -101,6 +102,7 @@ func adbInterfaceIDs()map[string]bool{
 // Config Manager problem codes instead of treating all unrelated USB devices as FEL.
 func Scan()(Inventory,error){
  var result Inventory
+ mscNodes:=map[uint32]int{}
  adbIDs:=adbInterfaceIDs()
  h,_,e:=getDevs.Call(0,uintptr(unsafe.Pointer(w("USB"))),0,0x06)
  if h==^uintptr(0){return result,fmt.Errorf("SetupDiGetClassDevs: %w",e)}
@@ -112,7 +114,7 @@ func Scan()(Inventory,error){
    if e==syscall.Errno(259){break}
    return result,fmt.Errorf("SetupDiEnumDeviceInfo: %w",e)
   }
-  instance,e:=deviceID(h,&d);if e!=nil{continue}
+  instance,e:=deviceID(h,&d);if e!=nil{return result,fmt.Errorf("USB device identity: %w",e)}
   hardware:=prop(h,&d,1)
   compatible:=prop(h,&d,2)
   service:=first(prop(h,&d,4))
@@ -134,15 +136,51 @@ func Scan()(Inventory,error){
    }
   }
   if kind==""{continue}
-  dev:=Device{Instance:instance,Service:service,Name:name,HardwareID:first(hardware),GUIDs:guids,Problem:problem,StatusKnown:known,Started:flags&0x8!=0}
+  dev:=Device{Instance:instance,Service:service,Name:name,Location:first(prop(h,&d,0x23)),HardwareID:first(hardware),GUIDs:guids,Problem:problem,StatusKnown:known,Started:flags&0x8!=0}
   if dev.HardwareID==""{
    // Show the hardware part of the instance, not the serial or instance suffix.
    parts:=strings.Split(instance,"\\")
    if len(parts)>=2{dev.HardwareID=parts[0]+"\\"+parts[1]}
   }
-  switch kind{case "fel":result.FEL=append(result.FEL,dev);case "adb":result.ADB=append(result.ADB,dev);case "unknown":result.Unknown=append(result.Unknown,dev);case "usbtest":result.USBTest=append(result.USBTest,dev);case "bulk":result.Bulk=append(result.Bulk,dev)}
+  switch kind{case "fel":result.FEL=append(result.FEL,dev);case "adb":result.ADB=append(result.ADB,dev);case "unknown":result.Unknown=append(result.Unknown,dev);case "usbtest":mscNodes[d.Inst]=len(result.USBTest);result.USBTest=append(result.USBTest,dev);case "bulk":result.Bulk=append(result.Bulk,dev)}
+ }
+ if len(mscNodes)!=0{
+  // Do not open a disk handle or send storage commands during background
+  // polling. The enabled disk interface is real PnP evidence, not a capacity
+  // or filesystem check, and won't keep a removable disk busy.
+  for i:=range presentMSCDiskNodes(mscNodes){result.USBTest[i].DiskPresent=true}
  }
  return result,nil
+}
+// Enumerate enabled GUID_DEVINTERFACE_DISK instances and walk their devnode
+// parents. Never identify a disk by a drive letter, label or display name.
+func presentMSCDiskNodes(mscNodes map[uint32]int)map[int]bool{
+ out:=map[int]bool{}
+ var g guid
+ if r,_,_:=parseGUID.Call(uintptr(unsafe.Pointer(w("{53F56307-B6BF-11D0-94F2-00A0C91EFB8B}"))),uintptr(unsafe.Pointer(&g)));r!=0{return out}
+ h,_,_:=getDevs.Call(uintptr(unsafe.Pointer(&g)),0,0,0x12) // PRESENT | DEVICEINTERFACE
+ if h==^uintptr(0){return out}
+ defer destroy.Call(h)
+ for i:=uintptr(0);;i++{
+  d:=devInfo{};d.Size=uint32(unsafe.Sizeof(d))
+  if r,_,_:=enumDev.Call(h,i,uintptr(unsafe.Pointer(&d)));r==0{break}
+  var flags,problem uint32
+  if r,_,_:=nodeStatus.Call(uintptr(unsafe.Pointer(&flags)),uintptr(unsafe.Pointer(&problem)),uintptr(d.Inst),0);r!=0||flags&0x8==0||flags&0x400!=0{continue}
+  // Only an active interface counts; an installed but disabled devnode does not.
+  id,e:=deviceID(h,&d);if e!=nil{continue}
+  var n uint32
+  if r,_,_:=listSize.Call(uintptr(unsafe.Pointer(&n)),uintptr(unsafe.Pointer(&g)),uintptr(unsafe.Pointer(w(id))),0);r!=0||n<2||n>65536{continue}
+  buf:=make([]uint16,n)
+  if r,_,_:=listPaths.Call(uintptr(unsafe.Pointer(&g)),uintptr(unsafe.Pointer(w(id))),uintptr(unsafe.Pointer(&buf[0])),uintptr(n),0);r!=0||len(strings16(buf))==0{continue}
+  current:=d.Inst
+  for depth:=0;depth<16;depth++{
+   if idx,ok:=mscNodes[current];ok{out[idx]=true;break}
+   var parent uint32
+   if r,_,_:=nodeParent.Call(uintptr(unsafe.Pointer(&parent)),uintptr(current),0);r!=0||parent==current{break}
+   current=parent
+  }
+ }
+ return out
 }
 func paths(d Device)([]string,error){
  var result []string

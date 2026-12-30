@@ -52,7 +52,7 @@ func TestADBConnectionAlwaysActionable(t *testing.T){
   name string
   usb []winusb.Device
   server []adbserver.Device
-  state string
+  state connectionState
   count int
  }{
   {"short list",nil,[]adbserver.Device{{Serial:"TEST",State:"device"}},"adb_server",1},
@@ -73,7 +73,7 @@ func TestADBConnectionAlwaysActionable(t *testing.T){
 }
 
 func TestMSCDetectionWithoutLaunchSession(t *testing.T){
- d:=winusb.Device{Instance:"USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF",Started:true,StatusKnown:true,Service:"USBSTOR"}
+ d:=winusb.Device{Instance:"USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF",Started:true,StatusKnown:true,Service:"USBSTOR",DiskPresent:true,Location:"PORT-A"}
  if r:=mscConnection(winusb.Inventory{USBTest:[]winusb.Device{d}});r.state!="usbtest"{t.Fatalf("independent disk not detected: %+v",r)}
  if r:=mscConnection(winusb.Inventory{USBTest:[]winusb.Device{d},FEL:[]winusb.Device{{}}});r.state!="multiple"{t.Fatal("ambiguous device selection")}
  d.Problem=47;d.Started=false
@@ -82,7 +82,7 @@ func TestMSCDetectionWithoutLaunchSession(t *testing.T){
  if r:=mscConnection(winusb.Inventory{USBTest:[]winusb.Device{d}});r.state!="usbtest_wait"{t.Fatal("unstarted device detected as ready")}
 }
 func TestMSCWizardReturn(t *testing.T){
- for _,c:=range []struct{session,seen bool;state string;want bool}{
+ for _,c:=range []struct{session,seen bool;state connectionState;want bool}{
   {true,false,"none",false},{true,false,"usbtest_wait",false},{true,true,"usbtest",false},
   {true,true,"usbtest_lost",true},{true,true,"usbtest_ejected",true},{true,true,"ready",true},
   {true,false,"ready",true},{false,false,"ready",false},{true,true,"scanerror",false},
@@ -103,11 +103,11 @@ func TestMSCLaunchDisposition(t *testing.T){
  }
 }
 func TestMSCEjectEligibilityAndStaleNode(t *testing.T){
- d:=winusb.Device{Instance:"USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF",Service:"USBSTOR",Started:true,StatusKnown:true}
+ d:=winusb.Device{Instance:"USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF",Service:"USBSTOR",Started:true,StatusKnown:true,DiskPresent:true,Location:"PORT-A"}
  r:=mscConnection(winusb.Inventory{USBTest:[]winusb.Device{d}})
  if !mscEjectAllowed(r,"")||!mscEjectAllowed(r,"C4T0123456789ABCDEF")||mscEjectAllowed(r,"C4T1111111111111111"){t.Fatal("MSC eject must target the exact session")}
  d.Started=false;d.Problem=47
- inv:=winusb.Inventory{USBTest:[]winusb.Device{d},FEL:[]winusb.Device{{}}}
+ inv:=winusb.Inventory{USBTest:[]winusb.Device{d},FEL:[]winusb.Device{{Location:"PORT-A"}}}
  if r:=mscConnection(inv);r.state!=""{t.Fatalf("stale ejected node hides FEL: %+v",r)}
  d.StatusKnown=false;inv.USBTest[0]=d
  if r:=mscConnection(inv);r.state!="multiple"{t.Fatal("unconfirmed node ignored")}

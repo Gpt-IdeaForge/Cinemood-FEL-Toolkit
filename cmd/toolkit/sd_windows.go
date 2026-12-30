@@ -9,7 +9,6 @@ import (
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/power"
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/sd"
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/usbtest"
- "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/winusb"
 )
 
 type sdEvent struct{
@@ -27,18 +26,18 @@ var(
  sdLast *sdEvent
  lastSDLog string
 )
-func operationActive()bool{return powerKind!=""||sdActive||usbTestActive||bulkActive||mscEjectActive}
 func queueSD(){
- if page!=4||dirty||last.state!="ready"||operationActive(){return}
+ if page!=4||!canUseFEL(){return}
  sdActive=true;sdStarted=false;sdLast=nil;lastSDLog=""
  sdKey=last.key;sdGeneration=generation
  render();maybeStartSD()
 }
 func maybeStartSD(){
  if !sdActive||sdStarted||busy{return}
- if dirty||page!=4||generation!=sdGeneration||last.state!="ready"||last.key!=sdKey{
+ if !felAvailable()||page!=4||generation!=sdGeneration||last.key!=sdKey{
   sdActive=false;render();return
  }
+ if e:=beginProtected("SD diagnostic");e!=nil{sdActive=false;sdLast=&sdEvent{err:e,blocked:true,started:time.Now(),finished:time.Now()};render();return}
  sdStarted=true
  key:=sdKey
  go func(){sdEvents<-runSD(key)}()
@@ -46,13 +45,9 @@ func maybeStartSD(){
 func runSD(key string)(out sdEvent){
  out.started=time.Now()
  defer func(){out.finished=time.Now()}()
- inv,e:=winusb.Scan();if e!=nil{out.err=e;return}
- if len(inv.FEL)!=1||felKey(inv.FEL[0])!=key{out.err=fmt.Errorf("FEL device changed; reconnect and try again");return}
- t,e:=winusb.OpenExclusive(inv.FEL[0]);if e!=nil{out.err=e;return}
+ t,v,retry,e:=openFELSession(key)
+ if e!=nil{out.err=e;out.blocked=!retry;return}
  defer t.Close()
- v,e:=fel.QueryVersion(t)
- if e!=nil{out.err=e;out.blocked=true;return}
- if !v.Supported(){out.err=fmt.Errorf("unsupported SoC or FEL protocol");return}
  if e=t.SetTimeout(90000);e!=nil{out.err=e;return}
  // Do not touch MMC2 until the existing, hardware-tested DRAM preflight
  // has succeeded. Restore the first MMIO helper before PrepareDRAM.
@@ -60,28 +55,31 @@ func runSD(key string)(out sdEvent){
  if e!=nil{out.err=e;out.blocked=true;return}
  p,e:=power.Open(m);if e==nil{e=p.CheckSDRail()};if e==nil{e=p.CheckDRAMRail()}
  closeErr:=m.Close()
- if closeErr!=nil{out.err=closeErr;out.blocked=true;return}
+ if closeErr!=nil{out.err=fmt.Errorf("FEL restore: %w (previous: %v)",closeErr,e);out.blocked=true;return}
  if e!=nil{out.err=e;return}
  init,e:=usbtest.DRAMInit();if e!=nil{out.err=e;return}
  out.dram,e=fel.PrepareDRAM(t,v,init,128);if e!=nil{out.err=e;out.blocked=true;return}
  m,e=fel.NewMMIO(t,v);if e!=nil{out.err=e;out.blocked=true;return}
- defer func(){if e:=m.Close();e!=nil{out.blocked=true;out.err=fmt.Errorf("FEL restore: %w (previous result: %v)",e,out.err)}}()
  out.report,out.err=sd.Probe(m)
- if out.err!=nil{out.blocked=true}
- // Restore normal short USB timeouts after the bounded native helper.
- if !out.blocked{if e=t.SetTimeout(1500);e!=nil{out.err=e;out.blocked=true}}
+ if closeErr:=m.Close();closeErr!=nil{out.blocked=true;out.err=fmt.Errorf("FEL restore: %w (previous: %v)",closeErr,out.err);return}
+ if out.err!=nil{out.blocked=true;return}
+ if e=t.SetTimeout(3000);e==nil{
+  var current fel.Version
+  current,e=fel.QueryVersion(t)
+  if e==nil&&current!=v{e=fmt.Errorf("FEL version changed")}
+ }
+ if e!=nil{out.blocked=true;out.err=fmt.Errorf("FEL recheck: %w",e)}
  return
 }
 func handleSDEvents(){
  select{
  case ev:=<-sdEvents:
   sdActive=false;sdStarted=false;sdLast=&ev
-  if ev.blocked&&generation==sdGeneration{
-   detail:="";if ev.err!=nil{detail=ev.err.Error()}
-   last=result{state:"error",key:sdKey,detail:detail};lastError=sdKey;dirty=false
-  }
-  if generation!=sdGeneration{page=1}
-  render()
+  detail:="";if ev.err!=nil{detail=ev.err.Error()}
+  finishProtected(ev.blocked,detail)
+  if ev.blocked{last=result{state:stateBlocked,key:sdKey,detail:detail}}
+  generation++;dirty=true
+  render();if !busy{startScan(false)}
  default:
  }
 }
