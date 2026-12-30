@@ -51,7 +51,11 @@ int main(void){
  assert(!b.fua);
  c[16]=8;assert(!bot_plan(&b,c,31)&&b.fua);
  bot_write_failed(&b,1024,512);assert(b.status==1&&b.key==3&&b.asc==0x0c&&!b.stall_out&&le(b.csw+8)==512&&b.csw[12]==1);
- cbw(c,0x35,0,0,10);assert(!bot_plan(&b,c,31)&&b.status==1);
+ cbw(c,0x35,0,0,10);assert(!bot_plan(&b,c,31)&&b.status==1&&!b.flush);
+ cbw(c,0x1b,0,0,6);c[19]=2;assert(!bot_plan(&b,c,31)&&b.status==1&&!b.eject&&!b.flush&&b.key==3&&b.asc==0x0c);
+ cbw(c,0x1b,0,0,6);assert(!bot_plan(&b,c,31)&&b.status==1&&!b.eject&&!b.flush);
+ bot_medium_external(&b,blocks,1);
+ cbw(c,0x1b,0,0,6);c[19]=2;assert(!bot_plan(&b,c,31)&&b.status==1&&!b.eject&&!b.flush);
  bot_medium_external_rw(&b,blocks,0);
  cbw(c,0x2a,512,0,10);be(c+17,blocks);c[23]=1;assert(!bot_plan(&b,c,31)&&b.status==1&&!b.write_blocks);
  cbw(c,0xaa,512,0,12);be(c+21,0x800000u);assert(!bot_plan(&b,c,31)&&b.status==1&&!b.write_blocks);
@@ -62,6 +66,18 @@ int main(void){
  cbw(c,0x35,0,0,10);assert(!bot_plan(&b,c,31)&&!b.status&&b.flush);
  cbw(c,0x91,0,0,16);assert(!bot_plan(&b,c,31)&&!b.status&&b.flush);
  cbw(c,0x1b,0,0,6);c[19]=2;assert(!bot_plan(&b,c,31)&&!b.status&&b.flush&&b.eject);
+ // Malformed no-data commands must not succeed or trigger an action.
+ for(unsigned in=0;in<2;in++){
+  const unsigned ops[]={0,0x1b,0x1e,0x35,0x91};
+  const unsigned lens[]={6,6,6,10,16};
+  for(unsigned j=0;j<5;j++){
+   cbw(c,ops[j],512,in,lens[j]);if(ops[j]==0x1b)c[19]=2;
+   assert(!bot_plan(&b,c,31)&&b.status==1&&!b.eject&&!b.flush&&!b.wire&&le(b.csw+8)==512);
+   assert(in?b.stall_in:b.stall_out);
+  }
+ }
+ cbw(c,0x1b,0,0,6);c[18]=1;c[19]=2;
+ assert(!bot_plan(&b,c,31)&&b.status==1&&!b.eject&&!b.flush);
  cbw(c,0x1a,24,1,6);c[17]=0x48;c[19]=24;assert(!bot_plan(&b,c,31)&&!b.status&&b.data[6]==0);
  bot_medium_external(&b,blocks,0);
  cbw(c,0x1a,24,1,6);c[17]=8;c[19]=24;assert(!bot_plan(&b,c,31)&&b.data[2]==0x80&&b.data[6]==0);

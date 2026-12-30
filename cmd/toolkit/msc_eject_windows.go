@@ -7,7 +7,7 @@ import (
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/winusb"
 )
 
-const mscEjectTimeout=15*time.Second
+const mscEjectTimeout=30*time.Second
 var (
  mscEjectActive,mscEjectWaiting bool
  mscEjectNotice,mscEjectKey string
@@ -16,7 +16,7 @@ var (
 )
 func mscEjectBody()string{
  if mscEjectActive{return tr("Windows проверяет, свободен ли диск, и завершает операции записи. Не отключайте кабель.","Windows is checking that the disk is idle and completing writes. Do not disconnect the cable.")}
- if mscEjectWaiting{return tr("Windows приняла безопасное извлечение. Ожидается завершение записи в SD и подтверждённый возврат в FEL (до 15 секунд).", "Windows accepted safe removal. Waiting for pending SD writes and confirmed FEL return (up to 15 seconds).")}
+ if mscEjectWaiting{return tr("Windows приняла безопасное извлечение. Ожидается завершение записи в SD и подтверждённый возврат в FEL (до 30 секунд).", "Windows accepted safe removal. Waiting for pending SD writes and confirmed FEL return (up to 30 seconds).")}
  return mscEjectNotice
 }
 func mscEjectAllowed(r result,launchSerial string)bool{

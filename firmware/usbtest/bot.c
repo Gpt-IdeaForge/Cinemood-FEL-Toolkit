@@ -35,7 +35,7 @@ uint8_t *bot_write_payload(const bot_t*b,uint32_t off,uint32_t n){
 const uint8_t *bot_payload(const bot_t*b,uint32_t off,uint32_t n){if(!b->medium||!b->read_blocks||off>b->actual||n>b->actual-off)return 0;return b->medium+b->read_lba*512u+off;}
 static uint32_t plan_read(bot_t*b,uint32_t high,uint32_t lba,uint32_t blocks){
  if(b->unavailable){fail(b,2,0x04);return 0;}
- if(!blocks)return 0;
+ if(!blocks){if(b->host){b->status=2;b->reset_after=1;}return 0;}
  // Check before multiplying, never wrap the LBA or expose physical memory.
  if(high||lba>=b->blocks||blocks>b->blocks-lba){fail(b,5,0x21);return 0;}
  if(blocks>UINT32_MAX/CFT_DISK_BLOCK_SIZE){fail(b,5,0x24);return 0;}
@@ -90,12 +90,19 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
  case 0x03: /* REQUEST SENSE (fixed format) */
   p[0]=0x70;p[2]=b->key;p[7]=10;p[12]=b->asc;size=min(18,c[19]);b->key=b->asc=0;break;
  case 0x1b:
-  /* Explicit stop/eject, including START STOP UNIT without LoEj. Do not
-   * act on nonzero power condition, NO_FLUSH or a start request. */
-  if(!b->host&&(c[19]==0||c[19]==2)){b->eject=1;b->flush=b->external_rw;}
+  /* Preserve the legacy STOP/eject trigger until the lifecycle redesign.
+   * A fault or malformed data phase may never request a normal eject. */
+  if(b->host||(c[16]&~1u)||c[17]||c[18]){fail(b,5,0x24);break;}
+  if(b->unavailable){fail(b,b->external_rw?3:2,b->external_rw?0x0c:0x04);break;}
+  if(c[19]==0||c[19]==2){b->eject=1;b->flush=b->external_rw;}
   break;
- case 0x00:if(b->unavailable)fail(b,2,0x04);break;
- case 0x1e:break;
+ case 0x00:
+  if(b->host)fail(b,5,0x24);
+  else if(b->unavailable)fail(b,2,0x04);
+  break;
+ case 0x1e:
+  if(b->host)fail(b,5,0x24);
+  break;
  case 0x35:case 0x91: // Stronger than IMMED/range requests: drain all dirty banks.
   if(b->unavailable)fail(b,3,0x0c);
   else if(b->host)fail(b,5,0x24);
@@ -150,6 +157,10 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
    else if(!b->read_blocks&&b->host<=4096)b->wire=b->host;
   }
  }
+ // Never report successful completion of a command with no data phase
+ // when the CBW announces data. Keep existing failure/phase-error sense.
+ if(!size&&b->host&&!b->status)fail(b,5,0x24);
+ if(b->status){b->eject=0;b->flush=0;}
  if(b->in&&b->wire<b->host)b->stall_in=1;
  if(!b->in&&b->host&&!b->write_blocks)b->stall_out=1;
  put(b->csw,0x53425355u);put(b->csw+4,le(c+4));put(b->csw+8,b->host-b->actual);b->csw[12]=b->status;

@@ -6,6 +6,7 @@
 #include "cache.h"
 #include "dma_plan.h"
 #include "fifo_layout.h"
+#include "msc_timeout.h"
 #ifdef CFT_SD_MSC
 #include "sdmedia.h"
 #endif
@@ -30,9 +31,13 @@ static unsigned configured,addr,halt_in,halt_out,need_reset;
 static unsigned state,offset,mps=64,ejected;
 static uint32_t disk_blocks,detach_at,stop_at;
 static unsigned detach_pending,deconfig_pending,had_config,stop_pending;
+#ifdef CFT_SD_MSC
+static unsigned exit_failed;
+#endif
 static unsigned dma_active,dma_rx,disk_writable;
 static uint32_t rx_at;
 static uint32_t dma_bytes,dma_at;
+#define EXIT_GRACE (24000000u/2u)
 #define DMA_START 0x80000000u
 #define DMA_CH0 1u
 #define DMA_TX_CONFIG ((512u<<16)|1u) /* 512-byte packets, DRAM to EP1 IN */
@@ -57,6 +62,7 @@ static void put(unsigned ep,const uint8_t*p,unsigned n){while(n--)R8(ep*4)=*p++;
  * Interrupt delivery is masked at CPU; the completion latch is polled. */
 static unsigned request_fel(void);
 static void return_fel(void);
+static void watchdog_fel(void);
 static void dma_tx_pio(void){
  sel(1);
  R8(TXCSR+1)=0x24; /* leave DMAMODE set, clear DMAENAB/AUTOSET first */
@@ -81,7 +87,12 @@ static void dma_abort(void){
  if(dma_stop())return;
  // Cannot establish channel ownership/stop. Never send more USB data.
  R8(POWER)=0;barrier();
- if(request_fel())return_fel();
+#ifndef CFT_SD_MSC
+ // Volatile RAM only: reset is still a valid terminal recovery.
+ if(request_fel())watchdog_fel();
+#endif
+ // SD: the USB DMA may still own a write bank. Do not release that
+ // reservation, start any further card writes or reset the hardware.
  for(;;){}
 }
 static unsigned dma_init(void){
@@ -173,7 +184,7 @@ static void endpoints(void){
  if(mps==512){
   unsigned ok=R8(RXSIZE)==cft_fifo_size(mps)&&R16(RXADDR)==cft_rx_fifo_addr(mps);
   sel(1);ok=ok&&R8(TXSIZE)==cft_fifo_size(mps)&&R16(TXADDR)==CFT_TX_FIFO_ADDR;
-  if(!ok){R8(POWER)=0;barrier();if(request_fel())return_fel();for(;;){}}
+  if(!ok){return_fel();for(;;){}}
  }
  halt_in=halt_out=need_reset=0;state=WAIT_CBW;offset=0;stop_pending=0;reset_bot();sel(0);
 }
@@ -266,7 +277,7 @@ static void received(uint32_t n){
 static void poll_bot(void){
  if(!configured||need_reset)return;
  if(state==DMA_IN||state==DMA_DRAIN){
-  if((uint32_t)(timer32()-dma_at)>120000000u){bad();return;} // 5 s; never replay partial data
+  if(msc_host_wait_expired(timer32(),dma_at)){bad();return;} // never replay partial data
   if(state==DMA_IN){
    if(!(R16(DMA_IRQ)&DMA_CH0))return;
    R32(DMA_IRQ)=DMA_CH0;barrier();state=DMA_DRAIN;
@@ -278,7 +289,10 @@ static void poll_bot(void){
   offset+=done;state=DATA_IN;
  }
  if(state==DMA_OUT){
-  sel(2);if((R16(RXCSR)&CFT_RXCSR_ERRORS)||(uint32_t)(timer32()-dma_at)>120000000u){bad();return;}
+#ifdef CFT_SD_MSC
+  if(sdmedia_fault()){dma_abort();write_failed();return;}
+#endif
+  sel(2);if((R16(RXCSR)&CFT_RXCSR_ERRORS)||msc_host_wait_expired(timer32(),dma_at)){bad();return;}
   if(!(R16(DMA_IRQ)&DMA_CH0))return;
   uint32_t done=dma_bytes;barrier();
   if(!dma_stop()){dma_abort();bad();return;}
@@ -308,16 +322,19 @@ static void poll_bot(void){
 #endif
   if(!disk_writable||halt_out||!bot.write_blocks||offset>bot.wire){bad();return;}
   if(offset<bot.wire){
-   if((uint32_t)(timer32()-rx_at)>120000000u){bad();return;}
    uint32_t room=bot.wire-offset;
 #ifdef CFT_SD_MSC
    if(!rx_bank){
     rx_start=offset;
     rx_bank=sdmedia_reserve(bot.read_lba+offset/512u,min(room,CFT_DMA_MAX),&rx_len);
-    if(!rx_bank)return; // both banks owned by SD/cache; NAK until one drains
+    // Waiting for our own SD backend is not host inactivity. The SD
+    // transfer/programming deadlines are enforced separately in sdmedia_poll.
+    rx_at=timer32();
+    if(!rx_bank)return;
    }
    room=rx_len-(offset-rx_start);
 #endif
+   if(msc_host_wait_expired(timer32(),rx_at)){bad();return;}
    uint8_t*p=write_payload(offset,room);
    if(!p){bad();return;}
    uint32_t len=write_dma_chunk(p,room);
@@ -405,8 +422,8 @@ static void keys_init(void){
 static void disconnect_delay(void){
  uint32_t t=timer32();while((uint32_t)(timer32()-t)<2400000u){}
 }
-/* Volatile RAM disk: acknowledged writes are in DRAM, all data is lost at reset. Only after a physical
- * long press and verified RTC marker do we detach and reset. The real
+/* Volatile RAM disk: data is lost at reset. Exit requires a verified RTC
+ * marker and (for SD) confirmed durable shutdown before detach. The real
  * boot0 must honor/consume this vendor FEL flag; no direct ROM jump. */
 static unsigned request_fel(void){
  uint32_t flag=RTC_FEL;
@@ -416,11 +433,26 @@ static unsigned request_fel(void){
  return 1;
 }
 static void return_fel(void){
- R8(POWER)=0;barrier(); // disconnect device USB pull-up
- (void)dma_stop(); // terminal reset even if controller will not stop
+ // Do not claim a normal exit or arm the FEL marker before we know that
+ // accepted SD writes have finished. A failed drain leaves the session
+ // unavailable, not a silently discarded queue.
+ uint32_t flag=RTC_FEL;
+ if(flag!=0&&flag!=FEL_FLAG)return;
+ dma_abort();
 #ifdef CFT_SD_MSC
- if(!sdmedia_shutdown())for(;;){} // never watchdog-reset an unconfirmed card write
+ sd_shutdown_result done=sdmedia_shutdown();
+ rx_bank=0;
+ if(done!=SD_SHUTDOWN_DURABLE){
+  exit_failed=1;bot.unavailable=1;
+  if(configured&&state!=WAIT_CBW&&state!=RESET_REQUIRED)bad();
+  return;
+ }
 #endif
+ if(!request_fel())return;
+ R8(POWER)=0;barrier(); // only disconnect after the confirmed drain
+ watchdog_fel();
+}
+static void watchdog_fel(void){
  if(keys_enabled){KEY_CTRL=0;KEY_INTC=0;KEY_INTS=0x1fu;
  KEY_INTC=old_key_intc;KEY_CTRL=old_key_ctrl;barrier();}
  disconnect_delay();
@@ -461,7 +493,9 @@ static unsigned host_detached(void){
  // A previously accepted explicit STOP can remain queued if the host
  // removes the interface before taking the CSW. Only the volatile RAM disk
  // permits this bounded escape; ordinary idle/suspend is never enough.
- if(stop_pending&&(uint32_t)(timer32()-stop_at)>=12000000u)return 1;
+#ifndef CFT_SD_MSC
+ if(stop_pending&&(uint32_t)(timer32()-stop_at)>=EXIT_GRACE)return 1;
+#endif
  if(deconfig_pending){
   sel(0);
   if((uint32_t)(timer32()-detach_at)>=6000000u)return 1;
@@ -474,24 +508,24 @@ void usb_main(void){
 #ifdef CFT_SD_MSC
  disk_writable=(flags>>1)&1u;
  if((flags!=1&&flags!=3)||MMIO32(RAM_CONFIG)!=SD_MSC_MAGIC||disk_blocks<32768||!cache_enable(RAM_MIN_BLOCKS)||!cache_ramdisk_nc(RAM_MIN_BLOCKS)){
-  if(request_fel())return_fel();for(;;){}
+  return_fel();for(;;){}
  }
  R8(POWER)=0;barrier();
  if(!sdmedia_init(disk_blocks,MMIO32(RAM_CONFIG+8),MMIO32(RAM_CONFIG+32),disk_writable)){
-  if(request_fel())return_fel();for(;;){}
+  return_fel();for(;;){}
  }
 #else
  disk_writable=(flags>>1)&1u;
  if((flags!=1&&flags!=3)||MMIO32(RAM_CONFIG)!=RAM_MAGIC||!ramdisk_size_ok(disk_blocks)||MMIO32(RAM_CONFIG+8)>1||!MMIO32(RAM_CONFIG+32)||!cache_enable(disk_blocks)){
-  if(request_fel())return_fel();for(;;){}
+  return_fel();for(;;){}
  }
  // Re-use the verified, powered BootROM PHY. No shared register writes.
  R8(POWER)=0;barrier();
- if(!ramdisk_init((uint8_t*)RAM_BASE,disk_blocks,MMIO32(RAM_CONFIG+8),MMIO32(RAM_CONFIG+32))){if(request_fel())return_fel();for(;;){}}
- if(disk_writable){if(!cache_ramdisk_nc(disk_blocks)){if(request_fel())return_fel();for(;;){}}}
+ if(!ramdisk_init((uint8_t*)RAM_BASE,disk_blocks,MMIO32(RAM_CONFIG+8),MMIO32(RAM_CONFIG+32))){return_fel();for(;;){}}
+ if(disk_writable){if(!cache_ramdisk_nc(disk_blocks)){return_fel();for(;;){}}}
  else cache_publish_ramdisk();
 #endif
- if(!dma_init()){if(request_fel())return_fel();for(;;){}}
+ if(!dma_init()){return_fel();for(;;){}}
  disconnect_delay();
  R16(TXIE)=1;R16(RXIE)=0;R8(IE)=0x27;
  R8(IRQ)=0xff;R16(TXIRQ)=0xffff;R16(RXIRQ)=0xffff;
@@ -503,14 +537,18 @@ void usb_main(void){
   poll_control();
 #ifdef CFT_SD_MSC
   sdmedia_poll();
-  if(sdmedia_fatal()){R8(POWER)=0;barrier();if(request_fel())return_fel();for(;;){}}
+  // A fault is sticky; keep control/SCSI error handling available.
+  // Never initiate an automatic reset of a possibly active SD controller.
 #endif
   if(!exit_pending||state!=WAIT_CBW)poll_bot();
+#ifdef CFT_SD_MSC
+  if(exit_failed)continue; // failed/uncertain drain: no reset or automatic retry
+#endif
   if(!exit_pending&&(ejected||host_detached()||poll_keys()||vbus_lost())){exit_pending=1;exit_start=timer32();}
   // Let an outstanding BOT response finish, do not accept a new CBW.
   // Terminal escape may discard incomplete USB RX; SD shutdown drains committed banks.
-  if(exit_pending&&(!configured||state==WAIT_CBW||state==RESET_REQUIRED||(uint32_t)(timer32()-exit_start)>=12000000u)){
-   if(request_fel())return_fel();
+  if(exit_pending&&(!configured||state==WAIT_CBW||state==RESET_REQUIRED||(uint32_t)(timer32()-exit_start)>=EXIT_GRACE)){
+   return_fel();
    exit_pending=0;ejected=0;detach_pending=deconfig_pending=stop_pending=0; // flag unavailable; leave USB active, require another press
   }
  }

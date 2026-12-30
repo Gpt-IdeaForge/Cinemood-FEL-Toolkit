@@ -3,10 +3,21 @@
  * At most one SD DMA and one USB DMA; the receiving bank is never exposed. */
 #include "sdmedia.h"
 #include "cache.h"
+#ifdef CFT_SD_TEST
+volatile uint32_t *sd_test_mmio(uint32_t address);
+void sd_test_sync(void);
+#define MM(a) (*sd_test_mmio(a))
+#else
 #define MM(a) (*(volatile uint32_t *)(uintptr_t)(a))
+#endif
 #define R(o) MM(0x01c11000u+(o))
 enum {GCTRL=0,CLKCR=4,WIDTH=0xc,CMD=0x18,ARG=0x1c,RESP=0x20,RINT=0x38,STATUS=0x3c,DMAC=0x80,DLBA=0x84,IDST=0x88,IDIE=0x8c};
+#ifdef CFT_SD_TEST
+extern struct sd_desc sd_test_desc[SD_DESC_MAX];
+#define DESC ((volatile struct sd_desc *)sd_test_desc)
+#else
 #define DESC ((volatile struct sd_desc *)(uintptr_t)SD_DESC)
+#endif
 #define R1ERR 0xfdffe008u
 #define SECOND 24000000u
 static sd_slot slot[2];
@@ -15,7 +26,13 @@ static uint32_t dirty_at;
 enum {READ_ACTIVE=1,WRITE_ACTIVE,WRITE_BUSY,WRITE_STATUS};
 static uint32_t capacity,rca,started;
 static unsigned active,bank,count,last_used,fault,fatal,write_uncertain,allow_write;
-static inline void sync(void){__asm__ volatile("dsb sy":::"memory");}
+static inline void sync(void){
+#ifdef CFT_SD_TEST
+ sd_test_sync();
+#else
+ __asm__ volatile("dsb sy":::"memory");
+#endif
+}
 static int waitclear(unsigned a,uint32_t mask){
  uint32_t t=timer32();while(R(a)&mask){if(timer32()-t>SECOND/2)return 0;}return 1;
 }
@@ -108,7 +125,7 @@ int sdmedia_init(uint32_t blocks,uint32_t address,uint32_t crc0,unsigned writabl
     MM(0x01c20090u)!=SD_FIXED_CLOCK||MM(0x01c20028u)!=SD_PLL_PROFILE||
     R(WIDTH)!=1||R(CLKCR)!=0x10000||(R(DMAC)&0x80u)||(R(GCTRL)&0x20u))return 0;
  capacity=blocks;rca=address;allow_write=writable==1;
- if(!ready(SECOND/2))return 0;
+ if(!ready(SECOND/2)){failed();return 0;}
  begin(0,0);while(active)sdmedia_poll();
  if(fault||!slot[0].ready||crc512((const volatile uint8_t*)SD_MSC_BUF0)!=crc0){failed();return 0;}
  return 1;
@@ -127,20 +144,29 @@ uint8_t *sdmedia_reserve(uint32_t lba,uint32_t bytes,uint32_t *available){
 void sdmedia_commit(void){sync();sd_write_commit(&queue);dirty_at=timer32();}
 void sdmedia_abort(void){sd_write_abort(&queue);sd_write_seal(&queue);}
 int sdmedia_flush(void){
- if(fault)return -1;
+ if(fault||fatal)return -1;
  sd_write_seal(&queue);
- return queue.count?0:1;
+ return (queue.count||queue.reserved||write_uncertain)?0:1;
 }
-int sdmedia_shutdown(void){
- sdmedia_abort();sd_write_seal(&queue);
- while(!fault&&(active||queue.count))sdmedia_poll();
- slot[0].ready=slot[1].ready=0;
- // Do not trigger watchdog while card programming or DMA ownership is uncertain.
- if(write_uncertain){
-  if(fatal||!ready(5*SECOND))return 0;
-  write_uncertain=0;
+sd_shutdown_result sdmedia_shutdown(void){
+ // DMA ownership must have been released by the USB caller. Discard only
+ // the incomplete reservation; previously acknowledged banks stay queued.
+ sdmedia_abort();
+ uint32_t t=timer32();
+ while(!fault&&!fatal&&(active||queue.count)){
+  if(timer32()-t>=30u*SECOND){failed();break;}
+  sdmedia_poll();
  }
- return 1;
+ slot[0].ready=slot[1].ready=0;
+ // A stopped controller and TRAN/READY cannot prove that a failed WRITE
+ // or any dirty bank reached the card. Do not retry or report durability.
+ if(fatal)return SD_SHUTDOWN_UNCERTAIN;
+ if(fault||active||queue.count||queue.reserved||write_uncertain){
+  fault=1;
+  if(!rca||!ready(5*SECOND))return SD_SHUTDOWN_UNCERTAIN;
+  return SD_SHUTDOWN_FAILED;
+ }
+ return SD_SHUTDOWN_DURABLE;
 }
 const uint8_t *sdmedia_get(uint32_t lba,uint32_t off,uint32_t remaining,uint32_t *available){
  *available=0;if(fault||lba>=capacity||off>=512||!remaining||sdmedia_flush()!=1)return 0;

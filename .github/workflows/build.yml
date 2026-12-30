@@ -51,7 +51,12 @@ jobs:
           /tmp/test-sdmedia
           gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/test_sdwrite.c -o /tmp/test-sdwrite
           /tmp/test-sdwrite
+          gcc -std=c11 -O2 -Wall -Wextra -Werror firmware/usbtest/test_sdshutdown.c -o /tmp/test-sdshutdown
+          /tmp/test-sdshutdown
+          gcc -std=c11 -O1 -g -fsanitize=undefined -fno-sanitize-recover=all -Wall -Wextra -Werror firmware/usbtest/test_sdshutdown.c -o /tmp/test-sdshutdown-ubsan
+          /tmp/test-sdshutdown-ubsan
           gcc -DCFT_SD_MSC -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -ffreestanding -fsyntax-only firmware/usbtest/device.c firmware/usbtest/sdmedia.c
+          gcc -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -ffreestanding -fsyntax-only firmware/usbtest/device.c
       - name: Verify tested DRAM initialization helper
         run: |
           base64 -d internal/usbtest/dram_init.b64 > /tmp/dram-init.bin
@@ -145,6 +150,7 @@ jobs:
           exe="Cinemood-FEL-Toolkit-$tag-x64.exe"
           test -s "dist/$exe"
           test -s "dist/$exe.sha256"
+          test -s "docs/releases/$tag.md"
           (cd dist && sha256sum --check "$exe.sha256")
           # Never overwrite previously published binaries for the same version.
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -154,4 +160,4 @@ jobs:
           gh release create "$tag" "dist/$exe" "dist/$exe.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Cinemood FEL Toolkit $tag" --prerelease \
-            --notes "Windows 10/11 x64. Recoverable no-card errors return to verified FEL; explicit Windows safe removal with veto handling and bounded wait for FEL, not forced reset. If Windows does not signal eject, use Right after safe removal. SD write-back and DMA unchanged; hardware validation pending. / Windows 10/11 x64. Исправлен возврат в подтверждённый FEL при ошибке SD. Кнопка безопасного извлечения Windows с обработкой отказа и ожиданием FEL, без принудительного сброса. Если Windows не передаёт сигнал извлечения, используйте Вправо после безопасного извлечения. Алгоритмы записи и DMA без изменений; требуется аппаратная проверка."
+            --notes-file "docs/releases/$tag.md"

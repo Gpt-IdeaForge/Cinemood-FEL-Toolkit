@@ -1,4 +1,5 @@
 #include "dma_plan.h"
+#include "msc_timeout.h"
 #include <assert.h>
 #include <stdio.h>
 static uint8_t regs[2]={0x03,0},trace[6];static unsigned samples,endpoint;
@@ -31,5 +32,10 @@ int main(void){
   assert(!dma_chunk(RAM_BASE,0xffffffffu,blocks,512));
  }
  assert(!dma_chunk(RAM_BASE,4096,0,512));
+ // A 29 s pause is allowed, a 30 s pause expires, including timer wrap.
+ const uint32_t since=0xffff0000u;
+ assert(!msc_host_wait_expired(since+29u*24000000u,since));
+ assert(!msc_host_wait_expired(since+CFT_MSC_HOST_WAIT-1u,since));
+ assert(msc_host_wait_expired(since+CFT_MSC_HOST_WAIT,since));
  puts("USB DMA plan: HS, alignment, short tail, size bounds and overflow verified");
 }
