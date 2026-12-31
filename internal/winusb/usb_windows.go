@@ -148,14 +148,14 @@ func Scan()(Inventory,error){
   // Do not open a disk handle or send storage commands during background
   // polling. The enabled disk interface is real PnP evidence, not a capacity
   // or filesystem check, and won't keep a removable disk busy.
-  for i:=range presentMSCDiskNodes(mscNodes){result.USBTest[i].DiskPresent=true}
+  for i,paths:=range presentMSCDiskNodes(mscNodes){result.USBTest[i].DiskPresent=len(paths)>0;result.USBTest[i].DiskPaths=paths}
  }
  return result,nil
 }
 // Enumerate enabled GUID_DEVINTERFACE_DISK instances and walk their devnode
 // parents. Never identify a disk by a drive letter, label or display name.
-func presentMSCDiskNodes(mscNodes map[uint32]int)map[int]bool{
- out:=map[int]bool{}
+func presentMSCDiskNodes(mscNodes map[uint32]int)map[int][]string{
+ out:=map[int][]string{}
  var g guid
  if r,_,_:=parseGUID.Call(uintptr(unsafe.Pointer(w("{53F56307-B6BF-11D0-94F2-00A0C91EFB8B}"))),uintptr(unsafe.Pointer(&g)));r!=0{return out}
  h,_,_:=getDevs.Call(uintptr(unsafe.Pointer(&g)),0,0,0x12) // PRESENT | DEVICEINTERFACE
@@ -174,7 +174,7 @@ func presentMSCDiskNodes(mscNodes map[uint32]int)map[int]bool{
   if r,_,_:=listPaths.Call(uintptr(unsafe.Pointer(&g)),uintptr(unsafe.Pointer(w(id))),uintptr(unsafe.Pointer(&buf[0])),uintptr(n),0);r!=0||len(strings16(buf))==0{continue}
   current:=d.Inst
   for depth:=0;depth<16;depth++{
-   if idx,ok:=mscNodes[current];ok{out[idx]=true;break}
+   if idx,ok:=mscNodes[current];ok{out[idx]=append(out[idx],strings16(buf)...);break}
    var parent uint32
    if r,_,_:=nodeParent.Call(uintptr(unsafe.Pointer(&parent)),uintptr(current),0);r!=0||parent==current{break}
    current=parent

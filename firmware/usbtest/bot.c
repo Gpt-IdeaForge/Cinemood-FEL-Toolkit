@@ -13,6 +13,17 @@ static void copy(uint8_t*p,const char*s,unsigned n){while(n--)*p++=(uint8_t)*s++
 static unsigned min(unsigned a,unsigned b){return a<b?a:b;}
 static void fail(bot_t*b,uint8_t key,uint8_t asc){b->status=1;b->key=key;b->asc=asc;}
 void bot_init(bot_t*b){zero((uint8_t*)b,sizeof(*b));b->blocks=CFT_DISK_BLOCKS;}
+/* Session cookie is the full eight-byte random suffix of the USB serial.
+ * It selects the current session, not an authentication secret. */
+void bot_session(bot_t*b,const volatile char*s){
+ if(s[0]!='C'||s[1]!='4'||s[2]!='T')return;
+ for(unsigned i=0;i<16;i++){
+  unsigned c=(uint8_t)s[3+i],v;
+  if(c>='0'&&c<='9')v=c-'0';else if(c>='A'&&c<='F')v=c-'A'+10;else return;
+  b->exit_cookie[i/2]=(uint8_t)((i&1)?b->exit_cookie[i/2]|v:v<<4);
+ }
+ b->exit_enabled=1;
+}
 void bot_medium(bot_t*b,const uint8_t*m,uint32_t blocks){b->medium=m;b->writable=0;b->blocks=blocks;b->external=b->unavailable=b->external_rw=0;}
 void bot_medium_external(bot_t*b,uint32_t blocks,unsigned unavailable){bot_medium(b,0,blocks);b->external=1;b->unavailable=unavailable!=0;}
 void bot_medium_external_rw(bot_t*b,uint32_t blocks,unsigned unavailable){bot_medium_external(b,blocks,unavailable);b->external_rw=1;}
@@ -56,6 +67,9 @@ uint8_t bot_byte(const bot_t*b,uint32_t offset){
  if(!b->read_blocks)return offset<sizeof(b->data)?b->data[offset]:0;
  if(b->external)return 0; // external reads must go through the checked SD backend
  if(b->medium)return b->medium[b->read_lba*512u+offset];
+ #ifdef CFT_TERMINAL_MSC
+ return 0; // terminal firmware has no synthetic medium
+ #else
  uint32_t lba=b->read_lba+(offset>>9);
  unsigned pos=offset&511u;
  // Sparse immutable pattern; everything else, including MBR, is zero.
@@ -63,6 +77,7 @@ uint8_t bot_byte(const bot_t*b,uint32_t offset){
  if(lba==CFT_TEST_LBA&&pos<sizeof(CFT_TEST_MARKER)-1)return (uint8_t)CFT_TEST_MARKER[pos];
  if(lba==b->blocks-1&&pos<sizeof(CFT_LAST_MARKER)-1)return (uint8_t)CFT_LAST_MARKER[pos];
  return 0;
+ #endif
 }
 static unsigned mode_sense(bot_t*b,const uint8_t*c,unsigned ten){
  uint8_t*p=b->data;
@@ -85,23 +100,34 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
    if(c[17]==0){p[1]=0;p[3]=1;p[4]=0;size=5;}
    else {fail(b,5,0x24);break;}
   }else if(c[17]!=0){fail(b,5,0x24);break;}
-  else{p[1]=0x80;p[2]=4;p[3]=2;p[4]=31;copy(p+8,CFT_SCSI_VENDOR,8);copy(p+16,CFT_SCSI_PRODUCT,16);copy(p+32,"0505",4);size=36;}
+  else{p[1]=0x80;p[2]=4;p[3]=2;p[4]=31;copy(p+8,CFT_SCSI_VENDOR,8);copy(p+16,CFT_SCSI_PRODUCT,16);copy(p+32,"0703",4);size=36;}
   size=min(size,alloc);break;
  case 0x03: /* REQUEST SENSE (fixed format) */
   p[0]=0x70;p[2]=b->key;p[7]=10;p[12]=b->asc;size=min(18,c[19]);b->key=b->asc=0;break;
  case 0x1b:
-  /* Preserve the legacy STOP/eject trigger until the lifecycle redesign.
-   * A fault or malformed data phase may never request a normal eject. */
-  if(b->host||(c[16]&~1u)||c[17]||c[18]){fail(b,5,0x24);break;}
+  /* Ordinary STOP/LoEj flushes but never destroys the MSC session.
+   * The card is still physically present, and a new host can enumerate it. */
+  if(b->host||(c[16]&~1u)||c[17]||c[18]||(c[19]&~3u)||c[20]){fail(b,5,0x24);break;}
   if(b->unavailable){fail(b,b->external_rw?3:2,b->external_rw?0x0c:0x04);break;}
-  if(c[19]==0||c[19]==2){b->eject=1;b->flush=b->external_rw;}
+  if(c[19]==2&&b->prevent){fail(b,5,0x53);break;}
+  if(!(c[19]&1))b->flush=b->external_rw;
   break;
+ case 0xc0:
+  // Explicit terminal request, separate from ordinary host safe removal.
+  // CDB: C0 C F T <8 byte session cookie> F E L 00.
+  if(c[14]!=16||b->host||!b->exit_enabled||c[16]!='C'||c[17]!='F'||c[18]!='T'||
+     c[27]!='F'||c[28]!='E'||c[29]!='L'||c[30]){fail(b,5,0x24);break;}
+  for(unsigned k=0;k<8;k++)if(c[19+k]!=b->exit_cookie[k]){fail(b,5,0x24);break;}
+  if(b->status)break;
+  if(b->prevent){fail(b,5,0x53);break;}
+  if(b->unavailable){fail(b,3,0x0c);break;}
+  b->eject=1;b->flush=b->external_rw;break;
  case 0x00:
   if(b->host)fail(b,5,0x24);
   else if(b->unavailable)fail(b,2,0x04);
   break;
  case 0x1e:
-  if(b->host)fail(b,5,0x24);
+  if(b->host||c[16]||c[17]||c[18]||c[19]>1||c[20])fail(b,5,0x24);else b->prevent=c[19];
   break;
  case 0x35:case 0x91: // Stronger than IMMED/range requests: drain all dirty banks.
   if(b->unavailable)fail(b,3,0x0c);

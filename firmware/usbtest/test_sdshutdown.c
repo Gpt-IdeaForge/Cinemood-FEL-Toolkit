@@ -39,38 +39,38 @@ static void enqueue(uint32_t lba,uint32_t bytes){
  uint32_t n=0;assert(sdmedia_reserve(lba,bytes,&n)&&n==bytes);sdmedia_commit();sd_write_seal(&queue);
 }
 int main(void){
- reset_test();assert(sdmedia_flush()==1&&sdmedia_shutdown()==SD_SHUTDOWN_DURABLE);
+ reset_test();assert(sdmedia_flush()==1&&sdmedia_shutdown(0)==SD_SHUTDOWN_DURABLE);
  reset_test();enqueue(200,65536);fault=1;
  assert(sdmedia_flush()==-1);
- assert(sdmedia_shutdown()==SD_SHUTDOWN_FAILED&&queue.count==1&&queue.b[queue.head].bytes==65536&&!cmd_writes);
+ assert(sdmedia_shutdown(0)==SD_SHUTDOWN_FAILED&&queue.count==1&&queue.b[queue.head].bytes==65536&&!cmd_writes);
  // A later READY response cannot retroactively make a failed write durable.
  write_uncertain=1;
- assert(sdmedia_shutdown()==SD_SHUTDOWN_FAILED&&write_uncertain&&queue.count==1);
+ assert(sdmedia_shutdown(0)==SD_SHUTDOWN_FAILED&&write_uncertain&&queue.count==1);
  reset_test();enqueue(20,512);fault=fatal=write_uncertain=1;
- assert(sdmedia_shutdown()==SD_SHUTDOWN_UNCERTAIN&&queue.count==1&&!cmd_writes);
+ assert(sdmedia_shutdown(0)==SD_SHUTDOWN_UNCERTAIN&&queue.count==1&&!cmd_writes);
  reset_test();enqueue(20,512);fault=write_uncertain=1;R(STATUS)=0x200;
- assert(sdmedia_shutdown()==SD_SHUTDOWN_UNCERTAIN&&queue.count==1);
+ assert(sdmedia_shutdown(0)==SD_SHUTDOWN_UNCERTAIN&&queue.count==1);
  reset_test();enqueue(20,65536);enqueue(300,65536);
  assert(sdmedia_flush()==0&&queue.count==2);
- assert(sdmedia_shutdown()==SD_SHUTDOWN_DURABLE&&queue.count==0&&!write_uncertain&&cmd_writes==2);
+ assert(sdmedia_shutdown(0)==SD_SHUTDOWN_DURABLE&&queue.count==0&&!write_uncertain&&cmd_writes==2);
  // A USB reservation is not an acknowledged write. Partial reception may
  // be abandoned, but committed bytes in the same bank must still drain.
  reset_test();uint32_t n=0;
  assert(sdmedia_reserve(20,65536,&n)&&n==65536);sdmedia_commit();
  assert(sdmedia_reserve(148,512,&n)&&n==512);
- assert(sdmedia_shutdown()==SD_SHUTDOWN_DURABLE&&!queue.reserved&&!queue.count&&cmd_writes==1);
+ assert(sdmedia_shutdown(0)==SD_SHUTDOWN_DURABLE&&!queue.reserved&&!queue.count&&cmd_writes==1);
  reset_test();assert(sdmedia_reserve(20,512,&n));
- assert(sdmedia_shutdown()==SD_SHUTDOWN_DURABLE&&!queue.reserved&&!queue.count&&!cmd_writes);
+ assert(sdmedia_shutdown(0)==SD_SHUTDOWN_DURABLE&&!queue.reserved&&!queue.count&&!cmd_writes);
  // Inject a transfer error and confirm no automatic retry or second write.
  reset_test();enqueue(20,65536);enqueue(300,65536);write_error=1;
- assert(sdmedia_shutdown()==SD_SHUTDOWN_FAILED&&fault&&write_uncertain&&queue.count==2&&cmd_writes==1);
+ assert(sdmedia_shutdown(0)==SD_SHUTDOWN_FAILED&&fault&&write_uncertain&&queue.count==2&&cmd_writes==1);
  assert(sdmedia_flush()==-1&&!sdmedia_reserve(999,512,&n));
  // Failure to stop the controller is terminal, even if card READY looks true.
  reset_test();enqueue(20,65536);stuck_stop=1;
- assert(sdmedia_shutdown()==SD_SHUTDOWN_UNCERTAIN&&fault&&fatal&&queue.count==1&&!cmd_writes);
+ assert(sdmedia_shutdown(0)==SD_SHUTDOWN_UNCERTAIN&&fault&&fatal&&queue.count==1&&!cmd_writes);
  // CMD13 failure after transfer completion retains the uncertain bank.
  reset_test();enqueue(20,65536);cmd_error=1;
- assert(sdmedia_shutdown()==SD_SHUTDOWN_UNCERTAIN&&fault&&write_uncertain&&queue.count==1&&cmd_writes==1);
+ assert(sdmedia_shutdown(0)==SD_SHUTDOWN_UNCERTAIN&&fault&&write_uncertain&&queue.count==1&&cmd_writes==1);
  puts("PASS: actual SD backend shutdown/flush, dirty fault, two-bank drain, reservation cancellation, transfer/stop/CMD13 failures; mocked MMIO");
  return 0;
 }

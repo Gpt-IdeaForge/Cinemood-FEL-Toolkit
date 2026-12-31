@@ -14,12 +14,14 @@
 #define CFT_LAST_MARKER "IdeaForge CFT synthetic read-only disk: last LBA\r\n"
 typedef struct {
  uint8_t data[64], csw[13], key, asc;
+ uint8_t exit_cookie[8], exit_enabled, prevent;
  uint32_t wire, actual, host, read_lba, blocks;
  const uint8_t *medium;
  uint8_t *writable;
  uint8_t in, status, stall_in, stall_out, reset_after, read_blocks, write_blocks, eject, external, unavailable, external_rw, fua, flush;
 } bot_t;
 void bot_init(bot_t *b);
+void bot_session(bot_t *b,const volatile char *serial);
 void bot_medium(bot_t *b,const uint8_t *medium,uint32_t blocks);
 void bot_medium_external(bot_t *b,uint32_t blocks,unsigned unavailable);
 void bot_read_failed(bot_t *b,uint32_t sent);

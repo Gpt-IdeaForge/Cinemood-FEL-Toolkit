@@ -65,7 +65,7 @@ int main(void){
  bot_medium_external_rw(&b,blocks,0);
  cbw(c,0x35,0,0,10);assert(!bot_plan(&b,c,31)&&!b.status&&b.flush);
  cbw(c,0x91,0,0,16);assert(!bot_plan(&b,c,31)&&!b.status&&b.flush);
- cbw(c,0x1b,0,0,6);c[19]=2;assert(!bot_plan(&b,c,31)&&!b.status&&b.flush&&b.eject);
+ cbw(c,0x1b,0,0,6);c[19]=2;assert(!bot_plan(&b,c,31)&&!b.status&&b.flush&&!b.eject);
  // Malformed no-data commands must not succeed or trigger an action.
  for(unsigned in=0;in<2;in++){
   const unsigned ops[]={0,0x1b,0x1e,0x35,0x91};

@@ -1,6 +1,6 @@
 package winusb
 
-import ("strings"; "fmt")
+import ("strings"; "fmt"; "encoding/hex")
 
 // Classification uses the USB identity and interface evidence, never driver
 // display names alone to identify an Allwinner target.
@@ -29,6 +29,7 @@ type Device struct {
  Instance, Service, Name string
  Location string // canonical USB location path, not a drive letter
  DiskPresent bool // verified active descendant disk interface
+ DiskPaths []string // enabled, correlated disk interface paths
  HardwareID string
  GUIDs []string
  Problem uint32
@@ -57,6 +58,16 @@ func SelectFEL(inv Inventory,key string)(Device,error){
  d:=inv.FEL[0]
  if FELKey(d)!=key||!strings.EqualFold(d.Service,"WinUSB")||!d.StatusKnown||!d.Started||d.Problem!=0{return Device{},fmt.Errorf("selected FEL connection changed or is not started")}
  return d,nil
+}
+func SupportsMSCExit(hardwareID string)bool{
+ return strings.EqualFold(hardwareID,USBTestID+"&REV_0703")
+}
+func MSCExitCDB(instance string)([16]byte,error){
+ var c [16]byte
+ serial:=USBTestSerial(instance);if serial==""{return c,fmt.Errorf("invalid MSC session serial")}
+ b,e:=hex.DecodeString(serial[3:]);if e!=nil||len(b)!=8{return c,fmt.Errorf("invalid MSC cookie")}
+ c[0]=0xc0;copy(c[1:4],"CFT");copy(c[4:12],b);copy(c[12:15],"FEL")
+ return c,nil
 }
 func ejectTarget(inv Inventory,instance string)(Device,error){
  if USBTestSerial(instance)==""||len(inv.USBTest)!=1||len(inv.FEL)!=0||len(inv.Bulk)!=0{return Device{},fmt.Errorf("no unique Cinemood USB disk selected")}

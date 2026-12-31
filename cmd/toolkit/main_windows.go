@@ -2,6 +2,7 @@ package main
 
 import (
  "fmt"
+ "os"
  "runtime"
  "strings"
  "syscall"
@@ -20,7 +21,7 @@ var appVersion=buildinfo.Version
 var windowTitle="Cinemood FEL Toolkit v"+appVersion
 const (
  wmDestroy=2;wmClose=0x10;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorEdit=0x133;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
- idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118;idBulk=120;idRunBulk=121;idBulkExit=123;idRAMRO=124;idRAMRadio=125;idSDRadio=126;idMSCExit=127
+ idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118;idBulk=120;idRunBulk=121;idBulkExit=123;idRAMRO=124;idRAMRadio=125;idSDRadio=126;idMSCExit=127;idLEDInfo=128;idLEDEnable=129
 )
 var(
  user=syscall.NewLazyDLL("user32.dll")
@@ -105,7 +106,7 @@ type drawItem struct {
  ItemData uintptr
 }
 type adbTarget struct{ serial,key,description string }
-type result struct{ generation uint64; state connectionState; detail,driver,key,port string; ver fel.Version; problem uint32; targets []adbTarget }
+type result struct{ generation uint64; state connectionState; detail,driver,key,port,hardware string; ver fel.Version; problem uint32; targets []adbTarget }
 type rebootResult struct{ sent bool; err error }
 func w(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
 func tr(ru,en string)string{if english{return en};return ru}
@@ -152,6 +153,8 @@ func initUI(){
  button("runusbtest",idRunUSBTest,0,0,1,1)
  button("mscexit",idMSCExit,0,0,1,1)
  button("bulk",idBulk,0,0,1,1)
+ button("ledinfo",idLEDInfo,0,0,1,1)
+ add("ledenable","BUTTON",0x00010003,idLEDEnable,0,0,1,1,font)
  button("runbulk",idRunBulk,0,0,1,1)
  button("bulkexit",idBulkExit,0,0,1,1)
  add("bulklog","EDIT",0x00a10844,0,0,0,1,1,font)
@@ -199,15 +202,15 @@ func viewFor(r result) connectionView {
  case "usbtest":
   v.status=tr("●  USB-диск обнаружен Windows","●  Windows disk interface detected")
   v.detail=r.detail;v.heading="USB Mass Storage"
-  v.body=tr("Кубик работает как USB Mass Storage. Безопасно извлеките диск; если FEL не появился, удерживайте «Вправо» около 3 секунд. Если это RAM-диск, его данные будут потеряны.","The projector is in USB Mass Storage mode. Safely eject the disk; if FEL does not appear, hold Right for about 3 seconds. If this is a RAM disk, its data will be lost.")
+  v.body=tr("Кубик работает как USB Mass Storage. Обычное извлечение и отключение кабеля сохраняют режим. Кнопка Toolkit или «Вправо» возвращает в FEL. RAM при возврате теряется.","The projector is in USB Mass Storage mode. Normal removal and unplugging retain MSC. Toolkit eject or Right returns to FEL; RAM is lost on return.")
  case "usbtest_ejected":
   v.status=tr("○  USB-диск извлечён","○  USB disk ejected")
-  v.detail=r.detail;v.heading=tr("Возврат в FEL","Return to FEL")
-  v.body=tr("Windows завершила работу с диском. Если FEL не появился автоматически, удерживайте «Вправо» около 3 секунд или переподключите кабель.","Windows has removed the disk. If FEL does not appear automatically, hold Right for about 3 seconds or reconnect the cable.")
+  v.detail=r.detail;v.heading="USB Mass Storage"
+  v.body=tr("Windows завершила работу с диском. Mass Storage сохраняется. Можно переподключить USB к другому ПК; для FEL удерживайте «Вправо».","Windows removed the disk. MSC is retained. Reconnect USB to another PC; hold Right to return to FEL.")
  case "usbtest_lost":
   v.status=tr("○  USB-диск больше не обнаружен","○  USB disk no longer detected")
-  v.heading=tr("Возврат в FEL","Return to FEL")
-  v.body=tr("Если кабель отключён, подключите его снова. После безопасного извлечения при необходимости удерживайте «Вправо» около 3 секунд. Статус обновится автоматически.","If the cable is disconnected, reconnect it. After safe eject, hold Right for about 3 seconds if necessary. The status updates automatically.")
+  v.heading="USB Mass Storage"
+  v.body=tr("При отключении USB кубик остаётся в MSC, пока есть питание. Подключите кабель снова или удерживайте «Вправо» для FEL.","With power maintained, unplugging USB retains MSC. Reconnect or hold Right for FEL.")
  case "usbtest_wait":
   v.status=tr("○  Ожидаем USB","○  Waiting for USB")
   v.detail=r.detail;v.heading=tr("Переключение интерфейса","Switching interface")
@@ -330,10 +333,12 @@ func render(){
  ready:=r.state==stateReady&&!dirty&&!recoveryBlocked&&!usbFlow.active()&&!mscEjectWaiting
  if page==2&&!ready&&!dirty&&!operationActive(){page=1}
  visible("back",page>1);visible("next",page==1)
+ visible("ledinfo",page==2);enabled("ledinfo",!operationActive());text("ledinfo",tr("Индикация LED","LED indicators"))
+ visible("ledenable",page==7);enabled("ledenable",!operationActive());text("ledenable",tr("Светодиодная индикация (при следующем подключении MSC)","LED indication (next MSC connection)"));send.Call(controls["ledenable"],0xf1,boolCheck(usbLED),0)
  enabled("back",!operationActive()&&!mscEjectWaiting)
  for _,name:=range []string{"poweroff","restart","sd","usbtest"}{visible(name,page==2)}
  visible("monitor",page==2||page==3);visible("runsd",page==4)
- visible("runusbtest",page==5);visible("mscexit",page==5||page==1&&(r.state==stateMSC||r.state==stateMSCParent||r.state==stateMSCParentTimeout||mscEjectActive||mscEjectWaiting));text("mscexit",tr("Извлечь и вернуться в FEL","Eject and return to FEL"));if mscEjectActive||mscEjectWaiting{text("mscexit",tr("Завершаем…","Finishing…"))};enabled("mscexit",(page==1||page==5)&&!dirty&&!busy&&!operationActive()&&!mscEjectWaiting&&mscEjectAllowed(r,usbTestSerial));text("usbtest","USB Mass Storage");text("runusbtest",tr("Подключить диск","Connect disk"))
+ visible("runusbtest",page==5);visible("mscexit",page==5||page==1&&(r.state==stateMSC||r.state==stateMSCParent||r.state==stateMSCParentTimeout||mscEjectActive||mscEjectWaiting));text("mscexit",tr("Извлечь и вернуться в FEL","Eject and return to FEL"));if mscEjectActive||mscEjectWaiting{text("mscexit",tr("Завершаем…","Finishing…"))};enabled("mscexit",(page==1||page==5)&&!dirty&&!operationActive()&&!mscEjectWaiting&&mscEjectAllowed(r,usbTestSerial));text("usbtest","USB Mass Storage");text("runusbtest",tr("Подключить диск","Connect disk"))
  enabled("usbtest",ready&&!operationActive());enabled("runusbtest",ready&&!operationActive()&&!mscEjectWaiting&&!usbTestSession)
  text("monitor",tr("Мониторинг питания","Power monitoring"))
  if page==3{text("monitor",tr("Начать мониторинг","Start monitoring"))};if powerKind=="monitor"{text("monitor",tr("Остановить мониторинг","Stop monitoring"))}
@@ -368,6 +373,9 @@ func render(){
    v.heading="USB Mass Storage";if r.state!=stateMSCParent&&r.state!=stateMSCParentTimeout&&r.state!=stateMSCDriverTimeout{v.body=usbTestBody()}
   case 6:
    v.heading="USB Bulk Benchmark";v.body=bulkBody()
+  case 7:
+   v.heading=tr("Индикация LED","LED indicators")
+   v.body=tr("Синий — SD-карта, белый — RAM-диск.\r\nМигающий красный — запись и сброс кэша.\r\nМигающий зелёный — чтение.\r\nПурпурный — USB-кабель отключён, MSC сохраняется.\r\nЖёлтый — критическая ошибка. Выключен — FEL.\r\nПри снятой галочке индикатор не используется.","Blue — SD card; white — RAM disk.\r\nBlinking red — writing and flushing.\r\nBlinking green — reading.\r\nPurple — USB cable disconnected, MSC retained.\r\nYellow — critical error. Off — FEL.\r\nWhen unchecked, the indicator is not used.")
   }
   if (page!=6||r.state!="bulk_driver")&&v.linkURL!="confirm-recovery"{v.linkText="";v.linkURL=""};v.adbAction=false
  }
@@ -380,7 +388,7 @@ func render(){
  text("status",v.status);text("detail",v.detail)
  text("instructions",v.heading);text("body",v.body)
  activeURL=v.linkURL
- activeADB=v.adbAction&&v.adbEnabled&&!operationActive()&&!busy&&!dirty&&!mscEjectWaiting&&!recoveryBlocked&&!usbFlow.active()
+ activeADB=v.adbAction&&v.adbEnabled&&!operationActive()&&!dirty&&!mscEjectWaiting&&!recoveryBlocked&&!usbFlow.active()
  text("recommendationLink",v.linkText)
  visible("recommendationLink",v.linkURL!="")
  visible("reboot",v.adbAction);enabled("reboot",activeADB)
@@ -458,7 +466,7 @@ func mscConnection(inv winusb.Inventory)result{
  if winusb.USBTestSerial(d.Instance)==""{return result{}}
  state:=stateMSC
  if winusb.ConfirmedEjectedMSC(d){state=stateMSCEjected}else if !d.StatusKnown||d.Problem!=0||!d.Started||!strings.EqualFold(d.Service,"USBSTOR"){state=stateMSCWait}else if !d.DiskPresent{state=stateMSCParent}
- return result{state:state,key:d.Instance,port:d.Location,detail:deviceDetail([]winusb.Device{d}),driver:d.Service,problem:d.Problem}
+ return result{state:state,key:d.Instance,port:d.Location,hardware:d.HardwareID,detail:deviceDetail([]winusb.Device{d}),driver:d.Service,problem:d.Problem}
 }
 func scan(gate scanGate)result{
  inv,e:=winusb.Scan()
@@ -541,7 +549,7 @@ func tick(){
  handleBulk()
  select{
  case r:=<-rebootResults:
-  rebootPending=false;generation++;dirty=true
+  rebootPending=false;rebootStarted=false;generation++;dirty=true
   if r.sent{transitionUntil=time.Now().Add(15*time.Second)}
   if r.err!=nil&&!r.sent{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(r.err.Error()))),uintptr(unsafe.Pointer(w(tr("Команда не отправлена","Command not sent")))),0x30)}
   if r.err!=nil&&r.sent{
@@ -581,6 +589,8 @@ func tick(){
   render()
  default:
  }
+ maybeStartADB()
+ maybeStartMSCEject()
  maybeStartPower()
  maybeStartSD()
  maybeStartUSBTest()
@@ -641,12 +651,11 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   case idLogo:openURL("https://github.com/Gpt-IdeaForge")
   case idChatLogo:openURL("https://chatgpt.com/")
   case idReboot:
-   if activeADB&&!dirty&&!busy&&!operationActive(){
+   if activeADB&&!dirty&&!operationActive(){
     targetGeneration:=generation
     target,confirmed:=selectADBTarget(last.targets)
-    if confirmed&&targetGeneration==generation&&!dirty&&!busy&&!operationActive(){
-     rebootPending=true;generation++;render()
-     go func(){sent,e:=rebootTarget(target);rebootResults<-rebootResult{sent,e}}()
+    if confirmed&&targetGeneration==generation&&!dirty&&!operationActive(){
+     rebootPending=true;rebootStarted=false;rebootQueued=target;rebootGeneration=generation;render();maybeStartADB()
     }
    }
   case idNext:
@@ -663,6 +672,8 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   case idRunUSBTest:queueUSBTest()
   case idMSCExit:queueMSCEject()
   case idBulk:if page==2&&canUseFEL(){page=6;render()}
+  case idLEDInfo:if page==2&&!operationActive(){page=7;render()}
+  case idLEDEnable:if page==7&&!operationActive(){v,_,_:=send.Call(controls["ledenable"],0xf0,0,0);usbLED=v==1};render()
   case idRunBulk:queueBulk(false)
   case idBulkExit:queueBulk(true)
   case idRAMRadio:selectUSBMedium(false)
@@ -729,6 +740,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
  r,_,_:=def.Call(h,uintptr(m),wp,lp);return r
 }
 func main(){
+ if len(os.Args)>1&&os.Args[1]=="--msc-exit"{os.Exit(mscExitHelper(os.Args[1:]))}
  runtime.LockOSThread()
  mutex,_,err:=kernel.NewProc("CreateMutexW").Call(0,0,uintptr(unsafe.Pointer(w("Local\\IdeaForge.Cinemood.FEL.Toolkit"))))
  if mutex==0||err==syscall.Errno(183){

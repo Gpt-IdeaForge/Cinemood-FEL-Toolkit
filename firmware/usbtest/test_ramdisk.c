@@ -43,10 +43,10 @@ static void check(unsigned blocks){
  lba(c,blocks-1);assert(!bot_plan(&bot,c,31)&&!bot.status&&bot_payload(&bot,0,512)==d+sz-512);
  lba(c,blocks);assert(!bot_plan(&bot,c,31)&&bot.status==1&&!bot_payload(&bot,0,512));
  cbw(c,0x2a,512,0,10);c[23]=1;assert(!bot_plan(&bot,c,31)&&bot.key==7&&bot.asc==0x27);
- cbw(c,0x1b,0,0,6);c[19]=2;assert(!bot_plan(&bot,c,31)&&bot.eject&&!bot.status);
- c[19]=0;assert(!bot_plan(&bot,c,31)&&bot.eject);
+ cbw(c,0x1b,0,0,6);c[19]=2;assert(!bot_plan(&bot,c,31)&&!bot.eject&&!bot.status);
+ c[19]=0;assert(!bot_plan(&bot,c,31)&&!bot.eject);
  c[19]=1;assert(!bot_plan(&bot,c,31)&&!bot.eject);
- c[19]=0x20;assert(!bot_plan(&bot,c,31)&&!bot.eject);
+ c[19]=0x20;assert(!bot_plan(&bot,c,31)&&!bot.eject&&bot.status);
  bot_medium_rw(&bot,d,blocks);
  cbw(c,0x2a,512,0,10);c[23]=1;lba(c,blocks-1);
  assert(!bot_plan(&bot,c,31)&&!bot.status&&bot_write_payload(&bot,0,512)==d+sz-512);

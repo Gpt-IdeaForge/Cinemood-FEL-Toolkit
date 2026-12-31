@@ -7,6 +7,8 @@
 #include "dma_plan.h"
 #include "fifo_layout.h"
 #include "msc_timeout.h"
+#include "lifecycle.h"
+#include "led.h"
 #ifdef CFT_SD_MSC
 #include "sdmedia.h"
 #endif
@@ -29,8 +31,10 @@ enum {POWER=0x40,INDEX=0x42,VEND=0x43,TXIRQ=0x44,RXIRQ=0x46,TXIE=0x48,RXIE=0x4a,
 static bot_t bot;
 static unsigned configured,addr,halt_in,halt_out,need_reset;
 static unsigned state,offset,mps=64,ejected;
-static uint32_t disk_blocks,detach_at,stop_at;
-static unsigned detach_pending,deconfig_pending,had_config,stop_pending;
+static uint32_t disk_blocks;
+static unsigned offline,vbus_present=1;
+static unsigned led_enabled,led_base,led_last=0x100u;
+static led_state indicator;
 #ifdef CFT_SD_MSC
 static unsigned exit_failed;
 #endif
@@ -46,7 +50,7 @@ static keyhold_t keyhold;
 static uint32_t old_key_ctrl,old_key_intc;
 static unsigned keys_enabled;
 enum {WAIT_CBW,DATA_IN,WAIT_CLEAR,CSW,CSW_SENT,RESET_REQUIRED,DMA_IN,DMA_DRAIN,DATA_OUT,DMA_OUT};
-static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,5,5,1,2,3,1};
+static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,3,7,1,2,3,1};
 static const uint8_t qualifier[]={10,6,0,2,0,0,0,64,1,0};
 static const uint8_t cfg[]={9,2,32,0,1,1,0,0x80,250,9,4,0,0,2,8,6,0x50,0,7,5,0x81,2,64,0,0,7,5,0x02,2,64,0,0};
 static void barrier(void){__asm__ volatile("dsb sy":::"memory");}
@@ -63,6 +67,35 @@ static void put(unsigned ep,const uint8_t*p,unsigned n){while(n--)R8(ep*4)=*p++;
 static unsigned request_fel(void);
 static void return_fel(void);
 static void watchdog_fel(void);
+#define LED_CFG MMIO32(0x01f02c00u)
+#define LED_DAT MMIO32(0x01f02c10u)
+static void led_show(unsigned color){
+ if(!led_enabled||color==led_last)return;
+ LED_DAT=led_data(LED_DAT,color);barrier();led_last=color;
+}
+static void led_init(unsigned enable,unsigned base){
+ led_base=base;
+ uint32_t c=LED_CFG,m=c&LED_MUX_MASK;
+ if(!enable){if(m==LED_OUTPUTS){LED_DAT=led_data(LED_DAT,0);barrier();}return;}
+ // Only claim disabled pins or known GPIO outputs, not alternate functions.
+ if(m!=LED_MUX_MASK&&m!=LED_OUTPUTS)return;
+ LED_DAT=led_data(LED_DAT,0);barrier();
+ LED_CFG=(c&~LED_MUX_MASK)|LED_OUTPUTS;barrier();
+ if((LED_CFG&LED_MUX_MASK)!=LED_OUTPUTS)return;
+ led_enabled=1;indicator.at=timer32();led_show(base);
+}
+static void led_activity(unsigned color){if(led_enabled)indicator.activity|=color;}
+static void led_poll(uint32_t now){
+ if(!led_enabled||(uint32_t)(now-indicator.at)<LED_INTERVAL)return;
+ unsigned writing=0,failed=0;
+#ifdef CFT_SD_MSC
+ writing=sdmedia_writing();failed=sdmedia_fault()||exit_failed;
+#endif
+ if(state==DATA_OUT||state==DMA_OUT)writing=1;
+ if(state==DATA_IN||state==DMA_IN||state==DMA_DRAIN){if(bot.read_blocks)led_activity(LED_GREEN);}
+ unsigned c=led_color(&indicator,now,led_base,offline,writing,failed);
+ if(c!=0x100u){indicator.at=now;led_show(c);}
+}
 static void dma_tx_pio(void){
  sel(1);
  R8(TXCSR+1)=0x24; /* leave DMAMODE set, clear DMAENAB/AUTOSET first */
@@ -86,11 +119,7 @@ static unsigned dma_stop(void){
 static void dma_abort(void){
  if(dma_stop())return;
  // Cannot establish channel ownership/stop. Never send more USB data.
- R8(POWER)=0;barrier();
-#ifndef CFT_SD_MSC
- // Volatile RAM only: reset is still a valid terminal recovery.
- if(request_fel())watchdog_fel();
-#endif
+ R8(POWER)=0;barrier();led_show(LED_YELLOW);
  // SD: the USB DMA may still own a write bank. Do not release that
  // reservation, start any further card writes or reset the hardware.
  for(;;){}
@@ -166,7 +195,7 @@ static void reset_bot(void){
 #ifdef CFT_SD_MSC
  abort_rx_bank();
 #endif
- bot_init(&bot);
+ bot_init(&bot);bot_session(&bot,SERIAL);
 #ifdef CFT_SD_MSC
  if(disk_writable)bot_medium_external_rw(&bot,disk_blocks,sdmedia_fault());else bot_medium_external(&bot,disk_blocks,sdmedia_fault());
 #else
@@ -186,7 +215,7 @@ static void endpoints(void){
   sel(1);ok=ok&&R8(TXSIZE)==cft_fifo_size(mps)&&R16(TXADDR)==CFT_TX_FIFO_ADDR;
   if(!ok){return_fel();for(;;){}}
  }
- halt_in=halt_out=need_reset=0;state=WAIT_CBW;offset=0;stop_pending=0;reset_bot();sel(0);
+ halt_in=halt_out=need_reset=0;state=WAIT_CBW;offset=0;reset_bot();sel(0);
 }
 static void halt(unsigned ep,unsigned on){
  sel(ep);
@@ -225,10 +254,7 @@ static void setup(const uint8_t*p){
   }
  }else if(t==0&&r==5&&v<128&&!i&&!n){addr=v;ack();return;}
  else if(t==0&&r==9&&v<=1&&!i&&!n){
-  unsigned previous=configured;
   configured=v;endpoints();ack();
-  if(v){had_config=1;detach_pending=deconfig_pending=stop_pending=0;}
-  else if(previous){deconfig_pending=1;detach_at=timer32();}
   return;
  }
  else if(t==0x80&&r==8&&!v&&!i&&n==1){b[0]=(uint8_t)configured;reply(b,1,n);return;}
@@ -242,7 +268,7 @@ static void setup(const uint8_t*p){
  else if(t==0xa1&&r==0xfe&&!v&&!i&&n==1&&configured){b[0]=0;reply(b,1,n);return;}
  else if(t==0x21&&r==0xff&&!v&&!i&&!n&&configured){
   /* BOT reset preserves halt and data toggles; CLEAR_FEATURE clears toggle. */
-  dma_abort();need_reset=0;state=WAIT_CBW;offset=0;stop_pending=0;reset_bot();
+  dma_abort();need_reset=0;state=WAIT_CBW;offset=0;reset_bot();
   sel(1);R16(TXCSR)=TXMODE|8|(halt_in?0x10:0);R16(TXCSR)=TXMODE|8|(halt_in?0x10:0);
   sel(2);R16(RXCSR)=0x10|(halt_out?0x20:0);R16(RXCSR)=0x10|(halt_out?0x20:0);
   ack();return;
@@ -253,9 +279,7 @@ static void poll_control(void){
  unsigned irq=R8(IRQ);if(irq)R8(IRQ)=(uint8_t)irq;
  unsigned tx=R16(TXIRQ),rx=R16(RXIRQ);
  if(tx)R16(TXIRQ)=(uint16_t)tx;if(rx)R16(RXIRQ)=(uint16_t)rx;
- if(irq&4){detach_pending=deconfig_pending=stop_pending=0;reset();return;}
- if(irq&2){detach_pending=0;} // resume is not eject
- if((irq&0x20)&&had_config){detach_pending=1;detach_at=timer32();}
+ if(irq&0x24){reset();return;} // bus reset/disconnect only resets BOT, never the medium
  // Ordinary suspend (0x01) is not eject. Windows can selectively suspend idle disks.
  sel(0);unsigned csr=R16(TXCSR);
  if(csr&0x10){R16(TXCSR)=0x80;addr=256;csr=R16(TXCSR);}
@@ -306,11 +330,12 @@ static void poll_bot(void){
   sel(2);if(!(R16(RXCSR)&1))return;
   unsigned n=R16(COUNT);uint8_t c[31];
   if(n!=31){for(unsigned k=0;k<min(n,mps);k++)(void)R8(8);R16(RXCSR)=0;bad();return;}
-  get(2,c,31);R16(RXCSR)=0;detach_pending=stop_pending=0;
+  get(2,c,31);R16(RXCSR)=0;
 #ifdef CFT_SD_MSC
   bot.unavailable=sdmedia_fault()!=0;
 #endif
   if(bot_plan(&bot,c,31)){bad();return;}
+  if(bot.write_blocks)led_activity(LED_RED);else if(bot.read_blocks&&bot.wire)led_activity(LED_GREEN);
   offset=0;if(bot.stall_out)halt(2,1);
   state=bot.wire?(bot.write_blocks?DATA_OUT:DATA_IN):bot.stall_in?WAIT_CLEAR:CSW;
   rx_at=timer32();
@@ -404,7 +429,7 @@ static void poll_bot(void){
   // on the next command/flush, never an apparent successful card write.
   if(bot.write_blocks&&sdmedia_fault())bot_write_failed(&bot,offset,0);
 #endif
-  if(R16(TXCSR)&3u)return;put(1,bot.csw,13);barrier();R16(TXCSR)=TXMODE|1;state=CSW_SENT;if(bot.eject&&bot.status==0){stop_pending=1;stop_at=timer32();}return;}
+  if(R16(TXCSR)&3u)return;put(1,bot.csw,13);barrier();R16(TXCSR)=TXMODE|1;state=CSW_SENT;return;}
  if(state==CSW_SENT){if(R16(TXCSR)&3u)return;if(bot.eject&&bot.status==0)ejected=1;if(bot.reset_after){need_reset=1;state=RESET_REQUIRED;}else state=WAIT_CBW;}
 }
 /* Only these five KEYADC flags are W1C. IRQ delivery remains masked by
@@ -432,6 +457,9 @@ static unsigned request_fel(void){
  if(RTC_FEL!=FEL_FLAG)return 0; // keep MSC alive; no reset when not verified
  return 1;
 }
+#ifdef CFT_SD_MSC
+static void led_shutdown(void){led_poll(timer32());}
+#endif
 static void return_fel(void){
  // Do not claim a normal exit or arm the FEL marker before we know that
  // accepted SD writes have finished. A failed drain leaves the session
@@ -440,10 +468,11 @@ static void return_fel(void){
  if(flag!=0&&flag!=FEL_FLAG)return;
  dma_abort();
 #ifdef CFT_SD_MSC
- sd_shutdown_result done=sdmedia_shutdown();
+ if(sdmedia_writing())led_show(LED_RED);
+ sd_shutdown_result done=sdmedia_shutdown(led_enabled?led_shutdown:0);
  rx_bank=0;
  if(done!=SD_SHUTDOWN_DURABLE){
-  exit_failed=1;bot.unavailable=1;
+  exit_failed=1;bot.unavailable=1;led_show(LED_YELLOW);
   if(configured&&state!=WAIT_CBW&&state!=RESET_REQUIRED)bad();
   return;
  }
@@ -453,6 +482,7 @@ static void return_fel(void){
  watchdog_fel();
 }
 static void watchdog_fel(void){
+ led_show(0);
  if(keys_enabled){KEY_CTRL=0;KEY_INTC=0;KEY_INTS=0x1fu;
  KEY_INTC=old_key_intc;KEY_CTRL=old_key_ctrl;barrier();}
  disconnect_delay();
@@ -469,58 +499,58 @@ static unsigned poll_keys(void){
  * RSB address established and verified by host. Read-only PMIC transaction;
  * do not use a BootROM-forced USB PHY VBUS bit. Poll asynchronously. */
 #define RSB 0x01f03400u
-static unsigned vbus_lost(void){
- static uint32_t next,started;static unsigned pending,absent,disabled,seen=1; /* host validated VBUS before handoff */
- uint32_t now=timer32();
- if(disabled)return 0;
+static void poll_vbus(uint32_t now){
+ static uint32_t next,started;static unsigned pending,absent,disabled;
+ if(disabled)return; // retain last confirmed state, never infer loss from error
  if(pending){
   uint32_t status=MMIO32(RSB+0x0c);
   if(status&7){
    pending=0;next=now+2400000u;
-   if((status&0x10007u)!=1){disabled=1;return 0;}
-   if(MMIO32(RSB+0x1c)&0x20){seen=1;absent=0;}
-   else if(seen&&++absent>=3)return 1;
+   if((status&0x10007u)!=1){disabled=1;return;}
+   if(MMIO32(RSB+0x1c)&0x20){vbus_present=1;absent=0;}
+   else if(++absent>=3){vbus_present=0;absent=3;}
   }else if((uint32_t)(now-started)>2400000u)disabled=1;
-  return 0;
+  return;
  }
- if(next&&(int32_t)(now-next)<0)return 0;
- if(MMIO32(RSB)&0x80){disabled=1;return 0;}
+ if(next&&(int32_t)(now-next)<0)return;
+ if(MMIO32(RSB)&0x80){disabled=1;return;}
  MMIO32(RSB+0x0c)=7;MMIO32(RSB+0x30)=0x002d0000u;MMIO32(RSB+0x10)=0;
  MMIO32(RSB+0x2c)=0x8b;barrier();MMIO32(RSB)=0x80;barrier();
- started=now;pending=1;return 0;
+ started=now;pending=1;
 }
-static unsigned host_detached(void){
- // A previously accepted explicit STOP can remain queued if the host
- // removes the interface before taking the CSW. Only the volatile RAM disk
- // permits this bounded escape; ordinary idle/suspend is never enough.
-#ifndef CFT_SD_MSC
- if(stop_pending&&(uint32_t)(timer32()-stop_at)>=EXIT_GRACE)return 1;
+static void service_link(void){
+ unsigned drained=1;
+#ifdef CFT_SD_MSC
+ // Seal committed banks after DMA stop. No reset or reinitialization of card.
+ if(offline&&vbus_present&&!sdmedia_fault())drained=sdmedia_flush()==1;
 #endif
- if(deconfig_pending){
-  sel(0);
-  if((uint32_t)(timer32()-detach_at)>=6000000u)return 1;
+ switch(msc_link_action(offline,vbus_present,drained)){
+ case MSC_LINK_DETACH:
+  R8(POWER)=0;barrier();reset();offline=1;break;
+ case MSC_LINK_ATTACH:
+  R8(IRQ)=0xff;R16(TXIRQ)=0xffff;R16(RXIRQ)=0xffff;
+  reset();offline=0;R8(POWER)=0x60;barrier();break;
  }
- return detach_pending&&(uint32_t)(timer32()-detach_at)>=12000000u;
 }
 void usb_main(void){
  disk_blocks=MMIO32(RAM_CONFIG+4);
  unsigned flags=MMIO32(RAM_CONFIG+36);
 #ifdef CFT_SD_MSC
  disk_writable=(flags>>1)&1u;
- if((flags!=1&&flags!=3)||MMIO32(RAM_CONFIG)!=SD_MSC_MAGIC||disk_blocks<32768||!cache_enable(RAM_MIN_BLOCKS)||!cache_ramdisk_nc(RAM_MIN_BLOCKS)){
+ if((flags&~6u)!=1||MMIO32(RAM_CONFIG)!=SD_MSC_MAGIC||disk_blocks<32768||!cache_enable(RAM_MIN_BLOCKS)||!cache_ramdisk_nc(RAM_MIN_BLOCKS)){
   return_fel();for(;;){}
  }
- R8(POWER)=0;barrier();
+ R8(POWER)=0;barrier();led_init(flags&4,LED_BLUE);
  if(!sdmedia_init(disk_blocks,MMIO32(RAM_CONFIG+8),MMIO32(RAM_CONFIG+32),disk_writable)){
   return_fel();for(;;){}
  }
 #else
  disk_writable=(flags>>1)&1u;
- if((flags!=1&&flags!=3)||MMIO32(RAM_CONFIG)!=RAM_MAGIC||!ramdisk_size_ok(disk_blocks)||MMIO32(RAM_CONFIG+8)>1||!MMIO32(RAM_CONFIG+32)||!cache_enable(disk_blocks)){
+ if((flags&~6u)!=1||MMIO32(RAM_CONFIG)!=RAM_MAGIC||!ramdisk_size_ok(disk_blocks)||MMIO32(RAM_CONFIG+8)>1||!MMIO32(RAM_CONFIG+32)||!cache_enable(disk_blocks)){
   return_fel();for(;;){}
  }
  // Re-use the verified, powered BootROM PHY. No shared register writes.
- R8(POWER)=0;barrier();
+ R8(POWER)=0;barrier();led_init(flags&4,LED_WHITE);
  if(!ramdisk_init((uint8_t*)RAM_BASE,disk_blocks,MMIO32(RAM_CONFIG+8),MMIO32(RAM_CONFIG+32))){return_fel();for(;;){}}
  if(disk_writable){if(!cache_ramdisk_nc(disk_blocks)){return_fel();for(;;){}}}
  else cache_publish_ramdisk();
@@ -534,22 +564,24 @@ void usb_main(void){
  R8(POWER)=0x60;barrier(); // HS-capable, soft-connect; FS fallback at reset
  unsigned exit_pending=0;uint32_t exit_start=0;
  for(;;){
-  poll_control();
+  uint32_t now=timer32();poll_vbus(now);service_link();
+  if(!offline)poll_control();
 #ifdef CFT_SD_MSC
   sdmedia_poll();
   // A fault is sticky; keep control/SCSI error handling available.
   // Never initiate an automatic reset of a possibly active SD controller.
 #endif
-  if(!exit_pending||state!=WAIT_CBW)poll_bot();
+  if(!offline&&(!exit_pending||state!=WAIT_CBW))poll_bot();
+  if(led_enabled)led_poll(now);
 #ifdef CFT_SD_MSC
   if(exit_failed)continue; // failed/uncertain drain: no reset or automatic retry
 #endif
-  if(!exit_pending&&(ejected||host_detached()||poll_keys()||vbus_lost())){exit_pending=1;exit_start=timer32();}
+  if(!exit_pending&&(ejected||poll_keys())){exit_pending=1;exit_start=timer32();}
   // Let an outstanding BOT response finish, do not accept a new CBW.
   // Terminal escape may discard incomplete USB RX; SD shutdown drains committed banks.
   if(exit_pending&&(!configured||state==WAIT_CBW||state==RESET_REQUIRED||(uint32_t)(timer32()-exit_start)>=EXIT_GRACE)){
    return_fel();
-   exit_pending=0;ejected=0;detach_pending=deconfig_pending=stop_pending=0; // flag unavailable; leave USB active, require another press
+   exit_pending=0;ejected=0; // flag unavailable; leave USB active, require another press
   }
  }
 }

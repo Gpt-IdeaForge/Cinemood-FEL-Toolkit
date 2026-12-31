@@ -20,6 +20,8 @@ func TestHandoffGate(t *testing.T){
  r.key="USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF"
  if g.gadget(r).state!=stateMSC{t.Fatal("correct session rejected")}
  g.flow.seen=true
+ r.port="PORT-B";if g.gadget(r).state!=stateMSC{t.Fatal("same MSC serial cannot move to another port")}
+ r.port="PORT-A"
  if g.felState("FEL-B","PORT-B",now)!=stateHandoffTimeout{t.Fatal("unrelated FEL accepted")}
  if g.felState("FEL-A","PORT-A",now)!=stateReady{t.Fatal("same port FEL rejected")}
  if g.felState("FEL-A","",now)!=stateHandoffTimeout{t.Fatal("unknown return port accepted")}

@@ -25,13 +25,14 @@ int sdmedia_init(uint32_t blocks,uint32_t rca,uint32_t crc0,unsigned writable);
 void sdmedia_poll(void);
 typedef enum { SD_SHUTDOWN_UNCERTAIN=-1, SD_SHUTDOWN_FAILED=0, SD_SHUTDOWN_DURABLE=1 } sd_shutdown_result;
 /* Call only after USB DMA is proven stopped. Only DURABLE permits a normal reset. */
-sd_shutdown_result sdmedia_shutdown(void);
+sd_shutdown_result sdmedia_shutdown(void (*progress)(void));
 uint8_t *sdmedia_reserve(uint32_t lba,uint32_t bytes,uint32_t *available);
 void sdmedia_commit(void);
 void sdmedia_abort(void);
 /* 1 = durable, 0 = pending, -1 = fault. Seal and drain in order. */
 int sdmedia_flush(void);
 unsigned sdmedia_fault(void);
+unsigned sdmedia_writing(void);
 unsigned sdmedia_fatal(void);
 /* Return a pointer only in a completed bank. Zero means pending or fault.
  * Caller must not call again until any USB DMA using that pointer drains. */

@@ -73,7 +73,7 @@ func TestADBConnectionAlwaysActionable(t *testing.T){
 }
 
 func TestMSCDetectionWithoutLaunchSession(t *testing.T){
- d:=winusb.Device{Instance:"USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF",Started:true,StatusKnown:true,Service:"USBSTOR",DiskPresent:true,Location:"PORT-A"}
+ d:=winusb.Device{Instance:"USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF",Started:true,StatusKnown:true,Service:"USBSTOR",DiskPresent:true,Location:"PORT-A",HardwareID:"USB\\VID_1209&PID_0001&REV_0703"}
  if r:=mscConnection(winusb.Inventory{USBTest:[]winusb.Device{d}});r.state!="usbtest"{t.Fatalf("independent disk not detected: %+v",r)}
  if r:=mscConnection(winusb.Inventory{USBTest:[]winusb.Device{d},FEL:[]winusb.Device{{}}});r.state!="multiple"{t.Fatal("ambiguous device selection")}
  d.Problem=47;d.Started=false
@@ -103,7 +103,7 @@ func TestMSCLaunchDisposition(t *testing.T){
  }
 }
 func TestMSCEjectEligibilityAndStaleNode(t *testing.T){
- d:=winusb.Device{Instance:"USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF",Service:"USBSTOR",Started:true,StatusKnown:true,DiskPresent:true,Location:"PORT-A"}
+ d:=winusb.Device{Instance:"USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF",Service:"USBSTOR",Started:true,StatusKnown:true,DiskPresent:true,Location:"PORT-A",HardwareID:"USB\\VID_1209&PID_0001&REV_0703"}
  r:=mscConnection(winusb.Inventory{USBTest:[]winusb.Device{d}})
  if !mscEjectAllowed(r,"")||!mscEjectAllowed(r,"C4T0123456789ABCDEF")||mscEjectAllowed(r,"C4T1111111111111111"){t.Fatal("MSC eject must target the exact session")}
  d.Started=false;d.Problem=47

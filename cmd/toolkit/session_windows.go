@@ -49,7 +49,7 @@ type handoff struct {
 func (h handoff) active()bool{return h.mode!=gadgetNone}
 func (h handoff) matches(mode gadgetMode,serial,port string)bool{
  return h.mode==mode&&h.serial!=""&&strings.EqualFold(h.serial,serial)&&
-  (h.port==""||port==""||winusb.SamePort(h.port,port))
+  (h.mode==gadgetMSC&&h.seen||h.port==""||port==""||winusb.SamePort(h.port,port))
 }
 func (h handoff) matchesFEL(key,port string)bool{
  if !h.seen{return false}
@@ -167,7 +167,7 @@ func observeHandoff(r result){
   if !usbFlow.active(){usbFlow=handoff{mode:mode,serial:serial,port:r.port,seen:true,deadline:time.Now().Add(enumerationTimeout)};return}
   if usbFlow.matches(mode,serial,r.port){
    usbFlow.seen=true
-   if usbFlow.port==""{usbFlow.port=r.port}
+   if r.port!=""&&(usbFlow.port==""||mode==gadgetMSC&&r.state!=stateMSCEjected){usbFlow.port=r.port}
    if recoveryOwned{clearRecovery()}
   }
  }
@@ -218,7 +218,21 @@ func activeOperation()operationKind{
 func operationActive()bool{return activeOperation()!=opIdle}
 func felAvailable()bool{return last.state==stateReady&&!dirty&&!recoveryBlocked&&!usbFlow.active()&&!mscEjectWaiting}
 func canUseFEL()bool{return felAvailable()&&!operationActive()}
+var rebootStarted bool
+var rebootQueued adbTarget
+var rebootGeneration uint64
+func maybeStartADB(){
+ if !rebootPending||rebootStarted||busy{return}
+ if dirty||generation!=rebootGeneration{rebootPending=false;render();return}
+ found:=false
+ for _,target:=range last.targets{if target.key==rebootQueued.key&&target.serial==rebootQueued.serial{found=true;break}}
+ if !found{rebootPending=false;render();return}
+ rebootStarted=true;target:=rebootQueued
+ go func(){sent,e:=rebootTarget(target);rebootResults<-rebootResult{sent,e}}()
+}
 func cancelQueuedOperations(){
+ if rebootPending&&!rebootStarted{rebootPending=false}
+ if mscEjectActive&&!mscEjectStarted{mscEjectActive=false;mscEjectNotice=tr("USB изменился до отправки команды.","USB changed before dispatch.")}
  if powerKind!=""&&!powerStarted{powerKind="";powerStopping=false;powerError="Connection changed before operation"}
  if sdActive&&!sdStarted{sdActive=false}
  if usbTestActive&&!usbTestStarted{usbTestActive=false;usbTestLine("Cancelled before dispatch: USB changed")}

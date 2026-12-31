@@ -1,69 +1,133 @@
 package main
 
 import (
+ "errors"
+ "fmt"
+ "os"
+ "runtime"
+ "strings"
+ "syscall"
  "time"
  "unsafe"
- "strings"
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/winusb"
 )
-
 const mscEjectTimeout=30*time.Second
+type mscExitResult struct{sent bool;err error}
 var (
- mscEjectActive,mscEjectWaiting bool
- mscEjectNotice,mscEjectKey string
+ mscEjectActive,mscEjectStarted,mscEjectWaiting bool
+ mscEjectNotice,mscEjectKey,mscEjectPort string
+ mscEjectGeneration uint64
  mscEjectDeadline time.Time
- mscEjectResults=make(chan error,1)
+ mscEjectResults=make(chan mscExitResult,1)
 )
 func mscEjectBody()string{
- if mscEjectActive{return tr("Windows проверяет, свободен ли диск, и завершает операции записи. Не отключайте кабель.","Windows is checking that the disk is idle and completing writes. Do not disconnect the cable.")}
- if mscEjectWaiting{return tr("Windows приняла безопасное извлечение. Ожидается завершение записи в SD и подтверждённый возврат в FEL (до 30 секунд).", "Windows accepted safe removal. Waiting for pending SD writes and confirmed FEL return (up to 30 seconds).")}
+ if mscEjectActive{return tr("Проверяем диск, блокируем тома и завершаем запись. Может потребоваться разрешение администратора. Не отключайте кабель.","Checking disk, locking volumes and flushing writes. Administrator approval may be needed. Do not disconnect the cable.")}
+ if mscEjectWaiting{return tr("Команда завершения MSC отправлена. Ожидается подтверждённый возврат в FEL (до 30 секунд).", "MSC exit command sent. Waiting for verified FEL (up to 30 seconds).")}
  return mscEjectNotice
 }
 func mscEjectAllowed(r result,launchSerial string)bool{
- if (r.state!=stateMSC&&r.state!=stateMSCParent&&r.state!=stateMSCParentTimeout)||winusb.USBTestSerial(r.key)==""||!strings.EqualFold(r.driver,"USBSTOR")||r.problem!=0{return false}
+ if r.state!=stateMSC||winusb.USBTestSerial(r.key)==""||r.port==""||!winusb.SupportsMSCExit(r.hardware)||!strings.EqualFold(r.driver,"USBSTOR")||r.problem!=0{return false}
  return launchSerial==""||strings.EqualFold(winusb.USBTestSerial(r.key),launchSerial)
 }
 func queueMSCEject(){
- if (page!=1&&page!=5)||dirty||busy||operationActive()||mscEjectWaiting||!mscEjectAllowed(last,usbTestSerial){return}
- g,key:=generation,last.key
- prompt:=tr("Завершить Mass Storage и вернуться в FEL? Закройте USB Image Tool, окна диска и другие программы, остановите копирование. Windows должна разрешить безопасное извлечение. RAM-диск будет потерян. Если диск занят, операция не выполняется.","Finish Mass Storage and return to FEL? Close USB Image Tool, disk windows and other programs; stop copying. Windows must permit safe removal. RAM disk data will be lost. If the disk is busy, the operation will not proceed.")
+ if (page!=1&&page!=5)||dirty||operationActive()||mscEjectWaiting||!mscEjectAllowed(last,usbTestSerial){return}
+ g,key,port:=generation,last.key,last.port
+ prompt:=tr("Завершить Mass Storage и вернуться в FEL? Закройте USB Image Tool, окна диска и другие программы, остановите копирование. Toolkit сначала заблокирует тома и завершит запись; при занятом диске отказ. RAM-диск будет потерян. Для обычного извлечения с сохранением MSC используйте Windows.","Finish Mass Storage and return to FEL? Close USB Image Tool, disk windows and other programs; stop copying. Toolkit first locks volumes and flushes writes; a busy disk is refused. RAM disk data will be lost. To retain MSC, use normal Windows safe removal.")
  ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(prompt))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
- if ans!=6||g!=generation||dirty||busy||operationActive()||last.key!=key||!mscEjectAllowed(last,usbTestSerial){return}
- mscEjectActive=true;mscEjectNotice="";mscEjectKey=key
- // Invalidate any result already being collected by the background scanner.
- generation++;advancePending=false
- if page==5{usbTestLine(tr("Запрос безопасного извлечения Windows…","Requesting Windows safe removal…"))}
- render()
- go func(){mscEjectResults<-winusb.RequestMSCEject(key)}()
+ if ans!=6||g!=generation||dirty||operationActive()||last.key!=key||last.port!=port||!mscEjectAllowed(last,usbTestSerial){return}
+ mscEjectActive=true;mscEjectStarted=false;mscEjectNotice="";mscEjectKey=key;mscEjectPort=port;mscEjectGeneration=g
+ advancePending=false
+ usbTestLine(tr("Запрос завершения Mass Storage…","Requesting explicit Mass Storage exit…"))
+ render();maybeStartMSCEject()
+}
+func maybeStartMSCEject(){
+ if !mscEjectActive||mscEjectStarted||busy{return}
+ if dirty||generation!=mscEjectGeneration||last.key!=mscEjectKey||last.port!=mscEjectPort||!mscEjectAllowed(last,usbTestSerial){
+  mscEjectActive=false;mscEjectNotice=tr("Устройство изменилось до отправки команды.","Device changed before command dispatch.");render();return
+ }
+ mscEjectStarted=true
+ key,port,en:=mscEjectKey,mscEjectPort,english
+ go func(){
+  sent,e:=winusb.RequestMSCExit(key,port)
+  // Elevate only before a terminal command was attempted, never resend
+  // an uncertain command. The helper validates the same identity again.
+  if !sent&&(errors.Is(e,syscall.Errno(5))||errors.Is(e,syscall.Errno(1314))){sent,e=elevatedMSCExit(key,port,en)}
+  mscEjectResults<-mscExitResult{sent,e}
+ }()
 }
 func handleMSCEject(){
  select{
- case e:=<-mscEjectResults:
-  mscEjectActive=false
-  if e!=nil{
-   mscEjectNotice=tr("Windows не разрешила извлечение. Закройте программы, работающие с диском, и повторите. Сброс не отправлен.","Windows refused safe removal. Close programs using the disk and retry. No reset was sent.")+"\r\n"+e.Error()
-   if page==5{usbTestLine(mscEjectNotice)}
+ case ev:=<-mscEjectResults:
+  mscEjectActive=false;mscEjectStarted=false
+  if !ev.sent{
+   mscEjectNotice=tr("Не удалось безопасно завершить Mass Storage. Закройте программы, работающие с диском, и повторите. Команда возврата не отправлялась.","Could not safely finish Mass Storage. Close programs using the disk and retry. The return command was not dispatched.")
+   if ev.err!=nil{mscEjectNotice+="\r\n"+ev.err.Error()}
+   usbTestLine(mscEjectNotice)
   }else{
    mscEjectWaiting=true;mscEjectDeadline=time.Now().Add(mscEjectTimeout)
-   if page==5{usbTestLine(tr("Windows: безопасное извлечение подтверждено; ожидаем FEL.","Windows: safe removal accepted; waiting for FEL."))}
+   note:=tr("Команда завершения MSC отправлена; ждём FEL.","MSC exit command attempted; waiting for FEL.")
+   if ev.err!=nil{note+="\r\n"+ev.err.Error()}
+   usbTestLine(note)
   }
-  dirty=true;usbTestWait=time.Time{}
+  generation++;dirty=true;usbTestWait=time.Time{}
   if !busy{startScan(false)}
   render()
  default:
  }
  if mscEjectWaiting&&!time.Now().Before(mscEjectDeadline){
   mscEjectWaiting=false
-  mscEjectNotice=tr("Запрос извлечения принят Windows, но возврат в FEL не подтверждён. Если диск безопасно извлечён, удерживайте «Вправо». Принудительный сброс не отправлялся.","Windows accepted removal, but FEL return was not confirmed. If the disk is safely ejected, hold Right. No forced reset was sent.")
-  if page==5{usbTestLine(mscEjectNotice)}
-  render()
+  mscEjectNotice=tr("Возврат в FEL не подтверждён. Не повторяйте запись или сброс вслепую. Если работа с диском завершена, можно удержать «Вправо».","FEL return not confirmed. Do not blindly retry writing or resetting. If disk activity is finished, hold Right.")
+  usbTestLine(mscEjectNotice);render()
  }
 }
 func observeMSCEject(r result){
- if r.state=="ready"{
-  if mscEjectWaiting&&page==5{usbTestLine(tr("FEL подтверждён.","FEL verified."))}
+ if r.state==stateReady{
+  if mscEjectWaiting{usbTestLine(tr("FEL подтверждён.","FEL verified."))}
   mscEjectWaiting=false;mscEjectNotice="";mscEjectKey=""
- }else if (r.state==stateMSC||r.state==stateMSCParent)&&mscEjectKey!=""&&!strings.EqualFold(r.key,mscEjectKey){
-  mscEjectWaiting=false;mscEjectNotice=tr("Обнаружен другой USB-диск; возврат прежнего устройства не подтверждён.","A different USB disk appeared; return of the previous device is unconfirmed.")
+ }else if r.state==stateMismatch&&mscEjectWaiting{
+  mscEjectWaiting=false;mscEjectNotice=tr("Обнаружен другой USB-сеанс; возврат прежнего устройства не подтверждён.","A different USB session appeared; return of the previous device is unconfirmed.")
  }
+}
+// Native runas only on access denial. The child accepts only an MSC identity
+// and calls the same exact-target checks; it never creates another UI instance.
+type shellExecuteInfo struct{
+ Size,Mask uint32
+ Window,Verb,File,Parameters,Directory uintptr
+ Show int32
+ Instance,IDList,Class,ClassKey uintptr
+ Hotkey uint32
+ Monitor,Process uintptr
+}
+func elevatedMSCExit(key,port string,en bool)(bool,error){
+ exe,e:=os.Executable();if e!=nil{return false,e}
+ lang:="ru";if en{lang="en"}
+ args:="--msc-exit "+syscall.EscapeArg(key)+" "+syscall.EscapeArg(port)+" "+lang
+ verb,f,a:=w("runas"),w(exe),w(args)
+ p:=shellExecuteInfo{Mask:0x140,Show:0,Verb:uintptr(unsafe.Pointer(verb)),File:uintptr(unsafe.Pointer(f)),Parameters:uintptr(unsafe.Pointer(a))}
+ p.Size=uint32(unsafe.Sizeof(p))
+ r,_,e:=shell.NewProc("ShellExecuteExW").Call(uintptr(unsafe.Pointer(&p)))
+ runtime.KeepAlive(verb);runtime.KeepAlive(f);runtime.KeepAlive(a)
+ if r==0||p.Process==0{return false,fmt.Errorf("administrator request not completed: %w",e)}
+ defer syscall.CloseHandle(syscall.Handle(p.Process))
+ status,_,e:=kernel.NewProc("WaitForSingleObject").Call(p.Process,0xffffffff)
+ if status!=0{return true,fmt.Errorf("elevated exit result unknown: %w",e)}
+ var code uint32
+ r,_,e=kernel.NewProc("GetExitCodeProcess").Call(p.Process,uintptr(unsafe.Pointer(&code)))
+ if r==0{return true,fmt.Errorf("elevated exit result unknown: %w",e)}
+ switch code{
+ case 0:return true,nil
+ case 2:return true,fmt.Errorf("elevated terminal command acknowledgement uncertain")
+ case 3:return false,fmt.Errorf("elevated safe exit refused; see helper message")
+ default:return true,fmt.Errorf("elevated helper exited unexpectedly: %d",code)
+ }
+}
+func mscExitHelper(args []string)int{
+ if len(args)!=4||args[0]!="--msc-exit"||winusb.USBTestSerial(args[1])==""||args[2]==""||(args[3]!="ru"&&args[3]!="en"){return 3}
+ english=args[3]=="en"
+ sent,e:=winusb.RequestMSCExit(args[1],args[2])
+ if e!=nil{
+  msgBox.Call(0,uintptr(unsafe.Pointer(w(e.Error()))),uintptr(unsafe.Pointer(w(windowTitle))),0x30)
+ }
+ if sent{if e==nil{return 0};return 2}
+ return 3
 }

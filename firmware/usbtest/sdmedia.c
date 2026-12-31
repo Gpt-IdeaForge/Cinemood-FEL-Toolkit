@@ -131,6 +131,7 @@ int sdmedia_init(uint32_t blocks,uint32_t address,uint32_t crc0,unsigned writabl
  return 1;
 }
 unsigned sdmedia_fault(void){return fault;}
+unsigned sdmedia_writing(void){return queue.count||queue.reserved||write_uncertain;}
 unsigned sdmedia_fatal(void){return fatal;}
 /* Never hand a pending/active card DMA bank back to USB. Each reservation
  * is published only on complete USB reception; no partial-sector writes. */
@@ -148,14 +149,14 @@ int sdmedia_flush(void){
  sd_write_seal(&queue);
  return (queue.count||queue.reserved||write_uncertain)?0:1;
 }
-sd_shutdown_result sdmedia_shutdown(void){
+sd_shutdown_result sdmedia_shutdown(void (*progress)(void)){
  // DMA ownership must have been released by the USB caller. Discard only
  // the incomplete reservation; previously acknowledged banks stay queued.
  sdmedia_abort();
  uint32_t t=timer32();
  while(!fault&&!fatal&&(active||queue.count)){
   if(timer32()-t>=30u*SECOND){failed();break;}
-  sdmedia_poll();
+  sdmedia_poll();if(progress)progress();
  }
  slot[0].ready=slot[1].ready=0;
  // A stopped controller and TRAN/READY cannot prove that a failed WRITE

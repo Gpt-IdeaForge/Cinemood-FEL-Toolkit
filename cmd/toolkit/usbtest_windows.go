@@ -23,6 +23,7 @@ var(
  usbUseSD,usbSessionSD bool
  usbSessionBlocks uint32
  usbFill=true
+ usbLED=true
  usbReadOnly=true
  usbSessionReadOnly=true
  usbMiB=128
@@ -53,8 +54,8 @@ func usbTestBody()string{
  if usbTestSession{
   if last.state==stateMSCParent||last.state==stateMSCParentTimeout||last.state==stateMSCDriverTimeout{return viewFor(last).body}
   if last.state==stateHandoffTimeout||last.state==stateMismatch||last.state==stateBlocked||last.state==stateMSCLost||last.state==stateMSCEjected{return viewFor(last).body}
-  if last.state=="usbtest"&&usbSessionSD{mode:=tr("чтение и запись, write-back","read/write, write-back");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("Windows обнаружила диск. SD-карта по CSD %.2f ГБ (%s). Завершите операции, безопасно извлеките диск, затем при необходимости удерживайте «Вправо».","Windows detected a disk. SD card capacity from CSD %.2f GB (%s). Finish all operations, safely eject, then hold Right if needed."),float64(usbSessionBlocks)*512/1e9,mode)}
-  if last.state=="usbtest"{mode:=tr("чтение и запись","read/write");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("Windows обнаружила диск. Запрошено %d МиБ (%s). Завершите запись и безопасно извлеките диск; если FEL не появился, удерживайте «Вправо» около 3 секунд. Данные RAM теряются при выходе.","Windows detected a disk. Requested %d MiB (%s). Finish writing and safely eject; if FEL does not appear, hold Right about 3 seconds. RAM data is lost on exit."),usbSessionMiB,mode)}
+  if last.state=="usbtest"&&usbSessionSD{mode:=tr("чтение и запись, write-back","read/write, write-back");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("Windows обнаружила диск. SD-карта по CSD %.2f ГБ (%s). Для смены ПК безопасно извлеките диск и подключите кабель к другому ПК. Для FEL нажмите кнопку извлечения Toolkit или удерживайте «Вправо».","Windows detected a disk. SD card capacity from CSD %.2f GB (%s). For another PC, safely eject and reconnect the cable. To return to FEL, use Toolkit eject or hold Right."),float64(usbSessionBlocks)*512/1e9,mode)}
+  if last.state=="usbtest"{mode:=tr("чтение и запись","read/write");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("Windows обнаружила диск. Запрошено %d МиБ (%s). Безопасное извлечение и отключение кабеля сохраняют RAM при питании; кнопка Toolkit или «Вправо» возвращает в FEL и стирает RAM.","Windows detected a disk. Requested %d MiB (%s). Safe removal and unplugging retain RAM while powered; Toolkit eject or Right returns to FEL and loses RAM."),usbSessionMiB,mode)}
   if last.state=="ready"&&!dirty{return tr("FEL снова подтверждён. Можно снова подключить диск или вернуться назад.","FEL is verified again. Reconnect the disk or go back.")}
   return tr("Ожидаем USB Mass Storage или возврат в FEL. Если удержание «Вправо» не помогло, выключите кубик и снова войдите в FEL вручную.","Waiting for USB Mass Storage or FEL re-entry. If holding Right does not help, power off and enter FEL manually.")
  }
@@ -80,7 +81,7 @@ func queueUSBTest(){
  access:="RW";if ro{access="RO"}
  if useSD{usbTestLine(fmt.Sprintf("USB 2.0 HS-capable / SD %s / MMC2 IDMA 50 MHz 4-bit, phase 3/3 / read 2 x 128 KiB / %s",access,serial));if !ro{usbTestLine("Write-back: 2 x 1 MiB / USB DMA OUT + MMC2 IDMA / FUA and flush supported")}}else{
  usbTestLine(fmt.Sprintf("USB 2.0 HS-capable / HS double FIFO + DMA IN/OUT (>= 4 KiB; FS/tail PIO) / RAM disk %s / %d x 512 / %s",access,mib*2048,serial))}
- render();maybeStartUSBTest()
+ usbTestLine(fmt.Sprintf("LED indication: %t",usbLED));render();maybeStartUSBTest()
 }
 func maybeStartUSBTest(){
  if !usbTestActive||usbTestStarted||busy{return}
@@ -88,13 +89,13 @@ func maybeStartUSBTest(){
   usbTestActive=false;usbTestLine("Cancelled: connection changed");render();return
  }
  if e:=beginProtected("MSC preparation");e!=nil{usbTestActive=false;usbTestFailure=e.Error();usbTestLine(e.Error());render();return}
- usbTestStarted=true;key,serial,fill,mib,ro,useSD:=usbTestKey,usbTestSerial,usbFill,usbSessionMiB,usbSessionReadOnly,usbSessionSD
+ usbTestStarted=true;key,serial,fill,mib,ro,useSD,led:=usbTestKey,usbTestSerial,usbFill,usbSessionMiB,usbSessionReadOnly,usbSessionSD,usbLED
  go func(){
-  ev:=runUSBTest(key,serial,fill,mib,ro,useSD)
+  ev:=runUSBTest(key,serial,fill,mib,ro,useSD,led)
   usbTestEvents<-ev
  }()
 }
-func runUSBTest(key,serial string,fill bool,mib int,ro,useSD bool)(out usbTestEvent){
+func runUSBTest(key,serial string,fill bool,mib int,ro,useSD,led bool)(out usbTestEvent){
  defer func(){out.at=time.Now()}()
  out.retry=true
  if useSD{fill=false;mib=128}
@@ -150,11 +151,11 @@ func runUSBTest(key,serial string,fill bool,mib int,ro,useSD bool)(out usbTestEv
   out.sdBlocks=uint32(report.Capacity/512)
   out.sdInfo+=fmt.Sprintf(" | %.2f GB\r\n50 MHz / 4-bit phase 3/3: PIO/IDMA reference and guards PASS | CRC32 LBA0 %08X | LBA16 %08X | LBA2048 %08X",float64(report.Capacity)/1e9,report.Sectors[0].CRC32,report.Sectors[1].CRC32,report.Sectors[2].CRC32)
   if e=t.SetTimeout(3000);e!=nil{out.err=e;return}
-  out.sent,out.err=fel.LaunchSDMSC(t,v,code,serial,out.sdBlocks,report.RCA&0xffff0000,report.Sectors[0].CRC32,!ro)
+  out.sent,out.err=fel.LaunchSDMSC(t,v,code,serial,out.sdBlocks,report.RCA&0xffff0000,report.Sectors[0].CRC32,!ro,led)
   return
  }
  if e=t.SetTimeout(3000);e!=nil{out.err=e;return}
- out.sent,out.err=fel.LaunchUSBTest(t,v,code,serial,fill,mib,true,!ro)
+ out.sent,out.err=fel.LaunchUSBTest(t,v,code,serial,fill,mib,true,!ro,led)
  return
 }
 func handleUSBTest(){

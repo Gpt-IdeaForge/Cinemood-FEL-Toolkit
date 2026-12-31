@@ -66,3 +66,11 @@ func TestSelectFELAttachment(t *testing.T){
  inv.FEL=[]Device{d,d}
  if _,e:=SelectFEL(inv,key);e==nil{t.Fatal("multiple FEL devices accepted")}
 }
+
+func TestMSCExitCDB(t *testing.T){
+ c,e:=MSCExitCDB("USB\\VID_1209&PID_0001\\C4T0123456789ABCDEF")
+ want:=[16]byte{0xc0,'C','F','T',1,0x23,0x45,0x67,0x89,0xab,0xcd,0xef,'F','E','L',0}
+ if e!=nil||c!=want{t.Fatalf("%x %v",c,e)}
+ if _,e=MSCExitCDB("USB\\VID_1209&PID_0002\\C4T0123456789ABCDEF");e==nil{t.Fatal("Bulk exit CDB")}
+ if !SupportsMSCExit("USB\\VID_1209&PID_0001&REV_0703")||SupportsMSCExit("USB\\VID_1209&PID_0001&REV_0505"){t.Fatal("protocol revision mismatch")}
+}

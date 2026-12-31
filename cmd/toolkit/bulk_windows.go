@@ -119,7 +119,7 @@ func launchBulk(key,serial string)(sent,retry bool,err error){
  init,e:=usbtest.DRAMInit();if e!=nil{return false,true,e}
  profile,e:=fel.PrepareDRAM(t,v,init,128);if profile!=""{bulkReport(profile)};if e!=nil{return false,false,e}
  if e=t.SetTimeout(3000);e!=nil{return false,false,e}
- sent,e=fel.LaunchUSBTest(t,v,code,serial,true,128,true,false)
+ sent,e=fel.LaunchUSBTest(t,v,code,serial,true,128,true,false,false)
  return sent,false,e
 }
 func runBulk(key,port string,exit bool)error{
