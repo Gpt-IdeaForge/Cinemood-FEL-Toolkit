@@ -25,7 +25,8 @@ static sd_write_queue queue;
 static uint32_t dirty_at;
 enum {READ_ACTIVE=1,WRITE_ACTIVE,WRITE_BUSY,WRITE_STATUS};
 static uint32_t capacity,rca,started;
-static unsigned active,bank,count,last_used,fault,fatal,write_uncertain,allow_write;
+static unsigned count; // descriptor count can reach 256
+static uint8_t active,bank,last_used,fault,fatal,write_uncertain,allow_write;
 static inline void sync(void){
 #ifdef CFT_SD_TEST
  sd_test_sync();

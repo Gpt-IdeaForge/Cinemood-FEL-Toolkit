@@ -13,7 +13,8 @@
 #define CFT_TEST_MARKER "IdeaForge CFT synthetic read-only disk: LBA 16\r\n"
 #define CFT_LAST_MARKER "IdeaForge CFT synthetic read-only disk: last LBA\r\n"
 typedef struct {
- uint8_t data[64], csw[13], key, asc;
+ /* Largest metadata response is 36-byte INQUIRY; media data never lives here. */
+ uint8_t data[36], csw[13], key, asc;
  uint8_t exit_cookie[8], exit_enabled, prevent;
  uint32_t wire, actual, host, read_lba, blocks;
  const uint8_t *medium;

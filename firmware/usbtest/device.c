@@ -29,16 +29,19 @@ enum {POWER=0x40,INDEX=0x42,VEND=0x43,TXIRQ=0x44,RXIRQ=0x46,TXIE=0x48,RXIE=0x4a,
 #define FEL_FLAG 0x5aa5a55au
 #define WD_MODE MMIO32(0x01c20cb8u)
 static bot_t bot;
-static unsigned configured,addr,halt_in,halt_out,need_reset;
-static unsigned state,offset,mps=64,ejected;
+static uint16_t addr; // 0..127, 256 = pending address sentinel
+static uint8_t configured,halt_in,halt_out,need_reset;
+static uint32_t offset;
+static uint16_t mps=64;
+static uint8_t state,ejected;
 static uint32_t disk_blocks;
-static unsigned offline,vbus_present=1;
-static unsigned led_enabled,led_base,led_last=0x100u;
+static uint8_t offline,vbus_present=1;
+static uint8_t led_enabled,led_base,led_last=0xffu;
 static led_state indicator;
 #ifdef CFT_SD_MSC
-static unsigned exit_failed;
+static uint8_t exit_failed;
 #endif
-static unsigned dma_active,dma_rx,disk_writable;
+static uint8_t dma_active,dma_rx,disk_writable;
 static uint32_t rx_at;
 static uint32_t dma_bytes,dma_at;
 #define EXIT_GRACE (24000000u/2u)
@@ -48,7 +51,7 @@ static uint32_t dma_bytes,dma_at;
 #define DMA_TXCSR 0xb400u /* AUTOSET | TXMODE | DMAENAB | DMAMODE1 */
 static keyhold_t keyhold;
 static uint32_t old_key_ctrl,old_key_intc;
-static unsigned keys_enabled;
+static uint8_t keys_enabled;
 enum {WAIT_CBW,DATA_IN,WAIT_CLEAR,CSW,CSW_SENT,RESET_REQUIRED,DMA_IN,DMA_DRAIN,DATA_OUT,DMA_OUT};
 static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,3,7,1,2,3,1};
 static const uint8_t qualifier[]={10,6,0,2,0,0,0,64,1,0};
@@ -500,7 +503,7 @@ static unsigned poll_keys(void){
  * do not use a BootROM-forced USB PHY VBUS bit. Poll asynchronously. */
 #define RSB 0x01f03400u
 static void poll_vbus(uint32_t now){
- static uint32_t next,started;static unsigned pending,absent,disabled;
+ static uint32_t next,started;static uint8_t pending,absent,disabled;
  if(disabled)return; // retain last confirmed state, never infer loss from error
  if(pending){
   uint32_t status=MMIO32(RSB+0x0c);
