@@ -4,10 +4,11 @@ import (
  "bytes"
  "fmt"
  "encoding/binary"
+ "encoding/hex"
  "io"
 )
 const usbTestAddress uint32=0x2000
-const usbTestSize=0x3028
+const usbTestSize=0x3030
 
 // LaunchUSBTest performs only FEL SRAM operations. The terminal firmware uses verified DRAM, USB0, KEYADC and PMIC VBUS polling. No MMC or SD commands. No writes or retries after an uncertain
 // transaction or after EXEC: the original FEL session no longer exists.
@@ -19,6 +20,7 @@ func LaunchUSBTest(rw io.ReadWriter,v Version,code []byte,serial string,fill boo
  binary.LittleEndian.PutUint32(image[0x3004:],uint32(mib)*2048)
  if fill{binary.LittleEndian.PutUint32(image[0x3008:],1)}
  copy(image[0x300c:],serial)
+ cookie,_:=hex.DecodeString(serial[3:]);copy(image[0x3028:],cookie)
  // Serial is generated with crypto/rand per session; use its non-secret
  // bytes to seed the ARM test-data PRNG. Ensure a nonzero xorshift state.
  seed,_:=RAMSeed(serial)
@@ -37,6 +39,7 @@ func LaunchSDMSC(rw io.ReadWriter,v Version,code []byte,serial string,blocks,rca
  binary.LittleEndian.PutUint32(image[0x3004:],blocks)
  binary.LittleEndian.PutUint32(image[0x3008:],rca)
  copy(image[0x300c:],serial)
+ cookie,_:=hex.DecodeString(serial[3:]);copy(image[0x3028:],cookie)
  binary.LittleEndian.PutUint32(image[0x3020:],crc0)
  flags:=uint32(1);if writable{flags|=2};if led{flags|=4};binary.LittleEndian.PutUint32(image[0x3024:],flags)
  return launchUSBImage(rw,image)

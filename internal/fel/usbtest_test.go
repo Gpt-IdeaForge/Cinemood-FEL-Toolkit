@@ -2,7 +2,7 @@ package fel
 import("bytes";"testing";"encoding/binary")
 func TestUSBTestTerminalOnly(t *testing.T){
  old:=make([]byte,usbTestSize);code:=bytes.Repeat([]byte{0x42},64)
- serial:="C4T0123456789ABCDEF";image:=make([]byte,usbTestSize);copy(image,code);binary.LittleEndian.PutUint32(image[0x3000:],0x374d4152);binary.LittleEndian.PutUint32(image[0x3004:],262144);binary.LittleEndian.PutUint32(image[0x3008:],1);copy(image[0x300c:],serial);binary.LittleEndian.PutUint32(image[0x3020:],0x88888888);binary.LittleEndian.PutUint32(image[0x3024:],1)
+ serial:="C4T0123456789ABCDEF";image:=make([]byte,usbTestSize);copy(image,code);binary.LittleEndian.PutUint32(image[0x3000:],0x374d4152);binary.LittleEndian.PutUint32(image[0x3004:],262144);binary.LittleEndian.PutUint32(image[0x3008:],1);copy(image[0x300c:],serial);copy(image[0x3028:],[]byte{1,0x23,0x45,0x67,0x89,0xab,0xcd,0xef});binary.LittleEndian.PutUint32(image[0x3020:],0x88888888);binary.LittleEndian.PutUint32(image[0x3024:],1)
  v:=Version{SoC:A33,Protocol:1,Scratchpad:0x7e00}
  m:=&mock{input:bytes.NewReader(bytes.Join([][]byte{readReply(old),writeReply(),readReply(image)},nil))}
  sent,e:=LaunchUSBTest(m,v,code,serial,true,128,true,false,false)
@@ -44,7 +44,7 @@ func TestSDMSCTerminalOnly(t *testing.T){
  old:=make([]byte,usbTestSize);code:=bytes.Repeat([]byte{0x42},64)
  serial:="C4T0123456789ABCDEF";image:=make([]byte,usbTestSize);copy(image,code)
  binary.LittleEndian.PutUint32(image[0x3000:],0x37434453);binary.LittleEndian.PutUint32(image[0x3004:],242999296);binary.LittleEndian.PutUint32(image[0x3008:],0x13880000)
- copy(image[0x300c:],serial);binary.LittleEndian.PutUint32(image[0x3020:],0x160890d8);binary.LittleEndian.PutUint32(image[0x3024:],1)
+ copy(image[0x300c:],serial);copy(image[0x3028:],[]byte{1,0x23,0x45,0x67,0x89,0xab,0xcd,0xef});binary.LittleEndian.PutUint32(image[0x3020:],0x160890d8);binary.LittleEndian.PutUint32(image[0x3024:],1)
  v:=Version{SoC:A33,Protocol:1,Scratchpad:0x7e00}
  m:=&mock{input:bytes.NewReader(bytes.Join([][]byte{readReply(old),writeReply(),readReply(image)},nil))}
  sent,e:=LaunchSDMSC(m,v,code,serial,242999296,0x13880000,0x160890d8,false,false)

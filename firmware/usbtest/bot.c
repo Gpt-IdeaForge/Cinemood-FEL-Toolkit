@@ -15,6 +15,12 @@ static void fail(bot_t*b,uint8_t key,uint8_t asc){b->status=1;b->key=key;b->asc=
 void bot_init(bot_t*b){zero((uint8_t*)b,sizeof(*b));b->blocks=CFT_DISK_BLOCKS;}
 /* Session cookie is the full eight-byte random suffix of the USB serial.
  * It selects the current session, not an authentication secret. */
+#ifdef CFT_TERMINAL_MSC
+void bot_session(bot_t*b,const volatile char*s){
+ for(unsigned i=0;i<8;i++)b->exit_cookie[i]=(uint8_t)s[i];
+ b->exit_enabled=1;
+}
+#else
 void bot_session(bot_t*b,const volatile char*s){
  if(s[0]!='C'||s[1]!='4'||s[2]!='T')return;
  for(unsigned i=0;i<16;i++){
@@ -24,10 +30,17 @@ void bot_session(bot_t*b,const volatile char*s){
  }
  b->exit_enabled=1;
 }
+#endif
 void bot_medium(bot_t*b,const uint8_t*m,uint32_t blocks){b->medium=m;b->writable=0;b->blocks=blocks;b->external=b->unavailable=b->external_rw=0;}
 void bot_medium_external(bot_t*b,uint32_t blocks,unsigned unavailable){bot_medium(b,0,blocks);b->external=1;b->unavailable=unavailable!=0;}
 void bot_medium_external_rw(bot_t*b,uint32_t blocks,unsigned unavailable){bot_medium_external(b,blocks,unavailable);b->external_rw=1;}
-static unsigned can_write(const bot_t*b){return b->writable||b->external_rw;}
+static unsigned can_write(const bot_t*b){
+#ifdef CFT_SD_MSC
+ return b->external_rw;
+#else
+ return b->writable||b->external_rw;
+#endif
+}
 void bot_write_failed(bot_t*b,uint32_t received,uint32_t committed){
  if(received>b->host||committed>received)committed=received=0;
  fail(b,3,0x0c);b->actual=committed;b->wire=received;b->write_blocks=0;b->stall_out=received<b->host;b->unavailable=1;
@@ -58,7 +71,10 @@ static uint32_t plan_rw(bot_t*b,uint32_t high,uint32_t lba,uint32_t blocks,unsig
 uint8_t bot_byte(const bot_t*b,uint32_t offset){
  if(offset>=b->actual)return 0; // metadata padding, never overread
  if(!b->read_blocks)return offset<sizeof(b->data)?b->data[offset]:0;
- if(b->external)return 0; // external reads must go through the checked SD backend
+ #ifdef CFT_SD_MSC
+ return 0; // SD reads must go through the checked SD backend
+ #else
+ if(b->external)return 0;
  if(b->medium)return b->medium[b->read_lba*512u+offset];
  #ifdef CFT_TERMINAL_MSC
  return 0; // terminal firmware has no synthetic medium
@@ -70,6 +86,7 @@ uint8_t bot_byte(const bot_t*b,uint32_t offset){
  if(lba==CFT_TEST_LBA&&pos<sizeof(CFT_TEST_MARKER)-1)return (uint8_t)CFT_TEST_MARKER[pos];
  if(lba==b->blocks-1&&pos<sizeof(CFT_LAST_MARKER)-1)return (uint8_t)CFT_LAST_MARKER[pos];
  return 0;
+ #endif
  #endif
 }
 static unsigned mode_sense(bot_t*b,const uint8_t*c,unsigned ten){
@@ -150,10 +167,14 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
  case 0x88:case 0x8a: // READ/WRITE(16), high 32 bits must be zero
   size=plan_rw(b,be(c+17),be(c+21),be(c+25),op&2);break;
  case 0x2f:case 0x8f: // VERIFY without host comparison: range-check only
+#ifdef CFT_SD_MSC
+  fail(b,5,0x20);break;
+#else
   if(b->external){fail(b,5,0x20);break;} // no false success for real-medium VERIFY
   if(c[16]&6){fail(b,5,0x24);break;}
   (void)plan_rw(b,op==0x8f?be(c+17):0,be(c+(op==0x8f?21:17)),op==0x8f?be(c+25):be16(c+22),0);
   b->read_blocks=0;break;
+#endif
  case 0x15:case 0x55:case 0x04:case 0x41:case 0x93:case 0x42:
   if(can_write(b))fail(b,5,0x20);else fail(b,7,0x27);break; // unsupported mutation, never touch medium
  default:fail(b,5,0x20);break;

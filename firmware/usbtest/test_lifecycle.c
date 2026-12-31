@@ -9,7 +9,13 @@ static void cbw(uint8_t*c,uint8_t op,unsigned len){
 }
 int main(void){
  bot_t b;uint8_t c[31];
- bot_init(&b);bot_medium_external_rw(&b,32768,0);bot_session(&b,"C4T0123456789ABCDEF");
+ bot_init(&b);bot_medium_external_rw(&b,32768,0);
+#ifdef CFT_TERMINAL_MSC
+ const char raw[8]={1,0x23,0x45,0x67,(char)0x89,(char)0xab,(char)0xcd,(char)0xef};
+ bot_session(&b,raw);
+#else
+ bot_session(&b,"C4T0123456789ABCDEF");
+#endif
  cbw(c,0x1b,6);c[19]=2;
  assert(!bot_plan(&b,c,31)&&!b.status&&!b.eject&&b.flush);
  c[19]=0;assert(!bot_plan(&b,c,31)&&!b.status&&!b.eject&&b.flush);

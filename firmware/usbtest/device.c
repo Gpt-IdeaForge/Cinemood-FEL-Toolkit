@@ -195,7 +195,7 @@ static void reset_bot(void){
 #ifdef CFT_SD_MSC
  abort_rx_bank();
 #endif
- bot_init(&bot);bot_session(&bot,SERIAL);
+ bot_init(&bot);bot_session(&bot,(const volatile char*)(RAM_CONFIG+40u));
 #ifdef CFT_SD_MSC
  if(disk_writable)bot_medium_external_rw(&bot,disk_blocks,sdmedia_fault());else bot_medium_external(&bot,disk_blocks,sdmedia_fault());
 #else
