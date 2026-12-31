@@ -94,7 +94,7 @@ static void led_poll(uint32_t now){
  if(state==DATA_OUT||state==DMA_OUT)writing=1;
  if(state==DATA_IN||state==DMA_IN||state==DMA_DRAIN){if(bot.read_blocks)led_activity(LED_GREEN);}
  unsigned c=led_color(&indicator,now,led_base,offline,writing,failed);
- if(c!=0x100u){indicator.at=now;led_show(c);}
+ led_show(c); // the interval has already elapsed
 }
 static void dma_tx_pio(void){
  sel(1);

@@ -44,22 +44,15 @@ uint8_t *bot_write_payload(const bot_t*b,uint32_t off,uint32_t n){
  return b->writable+b->read_lba*512u+off;
 }
 const uint8_t *bot_payload(const bot_t*b,uint32_t off,uint32_t n){if(!b->medium||!b->read_blocks||off>b->actual||n>b->actual-off)return 0;return b->medium+b->read_lba*512u+off;}
-static uint32_t plan_read(bot_t*b,uint32_t high,uint32_t lba,uint32_t blocks){
+static uint32_t plan_rw(bot_t*b,uint32_t high,uint32_t lba,uint32_t blocks,unsigned write){
+ if(write&&!can_write(b)){fail(b,7,0x27);return 0;}
  if(b->unavailable){fail(b,2,0x04);return 0;}
  if(!blocks){if(b->host){b->status=2;b->reset_after=1;}return 0;}
  // Check before multiplying, never wrap the LBA or expose physical memory.
  if(high||lba>=b->blocks||blocks>b->blocks-lba){fail(b,5,0x21);return 0;}
  if(blocks>UINT32_MAX/CFT_DISK_BLOCK_SIZE){fail(b,5,0x24);return 0;}
- b->read_lba=lba;b->read_blocks=1;
- return blocks*CFT_DISK_BLOCK_SIZE;
-}
-static uint32_t plan_write(bot_t*b,uint32_t high,uint32_t lba,uint32_t blocks){
- if(!can_write(b)){fail(b,7,0x27);return 0;}
- if(b->unavailable){fail(b,2,0x04);return 0;}
- if(!blocks){if(b->host){b->status=2;b->reset_after=1;}return 0;}
- if(high||lba>=b->blocks||blocks>b->blocks-lba){fail(b,5,0x21);return 0;}
- if(blocks>UINT32_MAX/CFT_DISK_BLOCK_SIZE){fail(b,5,0x24);return 0;}
- b->read_lba=lba;b->write_blocks=1;
+ b->read_lba=lba;
+ if(write)b->write_blocks=1;else b->read_blocks=1;
  return blocks*CFT_DISK_BLOCK_SIZE;
 }
 uint8_t bot_byte(const bot_t*b,uint32_t offset){
@@ -148,24 +141,19 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
   if(be(c+17)||be(c+21)>=b->blocks){fail(b,5,0x21);break;}
   putbe(p+4,b->blocks-1);putbe(p+8,CFT_DISK_BLOCK_SIZE);
   size=min(32,be(c+25));break;
- case 0x08: // READ(6), transfer length zero means 256 blocks
-  size=plan_read(b,0,((uint32_t)(c[16]&31)<<16)|((uint32_t)c[17]<<8)|c[18],c[19]?c[19]:256u);break;
- case 0x28: // READ(10)
-  size=plan_read(b,0,be(c+17),be16(c+22));break;
- case 0xa8: // READ(12)
-  size=plan_read(b,0,be(c+17),be(c+21));break;
- case 0x88: // READ(16), high 32 bits must be zero
-  size=plan_read(b,be(c+17),be(c+21),be(c+25));break;
+ case 0x08:case 0x0a: // READ/WRITE(6), transfer length zero means 256 blocks
+  size=plan_rw(b,0,((uint32_t)(c[16]&31)<<16)|((uint32_t)c[17]<<8)|c[18],c[19]?c[19]:256u,op&2);break;
+ case 0x28:case 0x2a: // READ/WRITE(10)
+  size=plan_rw(b,0,be(c+17),be16(c+22),op&2);break;
+ case 0xa8:case 0xaa: // READ/WRITE(12)
+  size=plan_rw(b,0,be(c+17),be(c+21),op&2);break;
+ case 0x88:case 0x8a: // READ/WRITE(16), high 32 bits must be zero
+  size=plan_rw(b,be(c+17),be(c+21),be(c+25),op&2);break;
  case 0x2f:case 0x8f: // VERIFY without host comparison: range-check only
   if(b->external){fail(b,5,0x20);break;} // no false success for real-medium VERIFY
   if(c[16]&6){fail(b,5,0x24);break;}
-  (void)plan_read(b,op==0x8f?be(c+17):0,be(c+(op==0x8f?21:17)),op==0x8f?be(c+25):be16(c+22));
+  (void)plan_rw(b,op==0x8f?be(c+17):0,be(c+(op==0x8f?21:17)),op==0x8f?be(c+25):be16(c+22),0);
   b->read_blocks=0;break;
- case 0x0a:
-  size=plan_write(b,0,((uint32_t)(c[16]&31)<<16)|((uint32_t)c[17]<<8)|c[18],c[19]?c[19]:256u);break;
- case 0x2a:size=plan_write(b,0,be(c+17),be16(c+22));break;
- case 0xaa:size=plan_write(b,0,be(c+17),be(c+21));break;
- case 0x8a:size=plan_write(b,be(c+17),be(c+21),be(c+25));break;
  case 0x15:case 0x55:case 0x04:case 0x41:case 0x93:case 0x42:
   if(can_write(b))fail(b,5,0x20);else fail(b,7,0x27);break; // unsupported mutation, never touch medium
  default:fail(b,5,0x20);break;

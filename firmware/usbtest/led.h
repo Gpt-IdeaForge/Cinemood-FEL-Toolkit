@@ -12,10 +12,11 @@ typedef struct {uint32_t at;unsigned activity,phase;} led_state;
 static inline uint32_t led_data(uint32_t old,unsigned color){return (old&~LED_MASK)|(LED_MASK&~color);}
 static inline unsigned led_color(led_state *s,uint32_t now,unsigned base,unsigned detached,unsigned writing,unsigned failed){
  unsigned normal=detached?LED_PURPLE:base;
- if(failed)return LED_YELLOW;
- if(writing)s->activity|=LED_RED;
  if((uint32_t)(now-s->at)>=LED_INTERVAL){
-  s->at=now;s->phase^=1u;
+  s->at=now;
+  if(failed)return LED_YELLOW;
+  if(writing)s->activity|=LED_RED;
+  s->phase^=1u;
   if(s->phase&&s->activity){unsigned c=s->activity&LED_RED?LED_RED:LED_GREEN;s->activity=0;return c;}
   return normal;
  }
