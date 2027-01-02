@@ -13,7 +13,8 @@ import(
 )
 type bulkEvent struct{line string;done,sent,retry bool;err error}
 var(
- bulkActive,bulkStarted bool
+ bulkActive,bulkStarted,bulkExitPending bool
+ bulkExitDeadline time.Time
  bulkAction,bulkKey,bulkPort,bulkSerial,bulkRendered string
  bulkGeneration uint64
  bulkLines []string
@@ -44,6 +45,7 @@ func bulkView(r result)connectionView{
  return v
 }
 func bulkBody()string{
+ if bulkExitPending{return tr("Ожидаем подтверждённый возврат в FEL (до 30 секунд).","Waiting for verified FEL return (up to 30 seconds).")}
  if bulkActive{
   switch bulkAction{case "launch":return tr("Инициализация DRAM и USB. Не отключайте кабель.","Preparing DRAM and USB. Do not disconnect the cable.")
   case "exit":return tr("Возврат в FEL…","Returning to FEL…")
@@ -63,7 +65,7 @@ func renderBulk(){
  enabled("bulk",canUseFEL())
  if !on{return}
  ready:=canUseFEL()
- live:=last.state==stateBulkReady&&!dirty&&!operationActive()&&!mscEjectWaiting&&!recoveryBlocked
+ live:=last.state==stateBulkReady&&!bulkExitPending&&!dirty&&!operationActive()&&!mscEjectWaiting&&!recoveryBlocked
  enabled("runbulk",ready||live);enabled("bulkexit",live)
  label:=tr("Подключить USB Bulk","Connect USB Bulk")
  if last.state=="bulk_ready"{label=tr("Начать замеры","Start benchmark")}
@@ -73,7 +75,7 @@ func renderBulk(){
  if log!=bulkRendered{text("bulklog",log);bulkRendered=log}
 }
 func queueBulk(exit bool){
- if page!=6||dirty||operationActive()||recoveryBlocked{return}
+ if page!=6||dirty||operationActive()||recoveryBlocked||bulkExitPending{return}
  kind:=""
  if canUseFEL()&&!exit{kind="launch"}else if last.state=="bulk_ready"{kind="bench";if exit{kind="exit"}}
  if kind==""{return}
@@ -98,7 +100,7 @@ func maybeStartBulk(){
  bulkStarted=true;kind,key,port,serial:=bulkAction,bulkKey,bulkPort,bulkSerial
  go func(){
   var sent,retry bool;var e error
-  if kind=="launch"{sent,retry,e=launchBulk(key,serial)}else{e=runBulk(key,port,kind=="exit")}
+  if kind=="launch"{sent,retry,e=launchBulk(key,serial)}else{sent,e=runBulk(key,port,kind=="exit")}
   bulkEvents<-bulkEvent{done:true,sent:sent,retry:retry,err:e}
  }()
 }
@@ -122,17 +124,17 @@ func launchBulk(key,serial string)(sent,retry bool,err error){
  sent,e=fel.LaunchUSBTest(t,v,code,serial,true,128,true,false,false)
  return sent,false,e
 }
-func runBulk(key,port string,exit bool)error{
- inv,e:=winusb.Scan();if e!=nil{return e}
- if len(inv.Bulk)!=1||inv.Bulk[0].Instance!=key||!strings.EqualFold(inv.Bulk[0].Location,port)||len(inv.FEL)!=0||winusb.ConflictingMSC(inv){return fmt.Errorf("USB Bulk connection changed")}
- t,e:=winusb.OpenBulk(inv.Bulk[0]);if e!=nil{return e};defer t.Close()
- if e=t.SetTimeout(12000);e!=nil{return e}
- s,e:=usbbulk.ReadStatus(t);if e!=nil{return e}
- if exit{return t.BulkControl(0x40,0xb2,0,0,nil)}
- if (s.State!=0&&s.State!=4)||s.Error!=0{return fmt.Errorf("native status %+v; return to FEL before retry",s)}
- if s.Packet!=uint32(t.PacketSize()){return fmt.Errorf("packet size mismatch")}
+func runBulk(key,port string,exit bool)(bool,error){
+ inv,e:=winusb.Scan();if e!=nil{return false,e}
+ if len(inv.Bulk)!=1||inv.Bulk[0].Instance!=key||!strings.EqualFold(inv.Bulk[0].Location,port)||len(inv.FEL)!=0||winusb.ConflictingMSC(inv){return false,fmt.Errorf("USB Bulk connection changed")}
+ t,e:=winusb.OpenBulk(inv.Bulk[0]);if e!=nil{return false,e};defer t.Close()
+ if e=t.SetTimeout(12000);e!=nil{return false,e}
+ s,e:=usbbulk.ReadStatus(t);if e!=nil{return false,e}
+ if exit{return true,t.BulkControl(0x40,0xb2,0,0,nil)}
+ if (s.State!=0&&s.State!=4)||s.Error!=0{return false,fmt.Errorf("native status %+v; return to FEL before retry",s)}
+ if s.Packet!=uint32(t.PacketSize()){return false,fmt.Errorf("packet size mismatch")}
  mib:=32;speed:="HS";fifo:="single"
- if s.Packet==64{mib=4;speed="FS"}else if s.Packet==512&&s.Double==1{fifo="double"}else{return fmt.Errorf("HS double FIFO not confirmed: %+v",s)}
+ if s.Packet==64{mib=4;speed="FS"}else if s.Packet==512&&s.Double==1{fifo="double"}else{return false,fmt.Errorf("HS double FIFO not confirmed: %+v",s)}
  bulkReport(fmt.Sprintf("%s | packet %d | FIFO %s | %d MiB per pass | WinUSB QD=1 | full integrity verification",speed,s.Packet,fifo,mib))
  // Keep established PIO and DMA IN tests first; experimental DMA OUT last.
  for _,mode:=range []int{0,2,1,3}{
@@ -142,19 +144,27 @@ func runBulk(key,port string,exit bool)error{
    bulkReport(fmt.Sprintf("Running mode %d | %d KiB ...",mode,k))
    r,e:=usbbulk.Benchmark(t,mode,k,mib);if e!=nil{
     if st,x:=usbbulk.ReadStatus(t);x==nil{bulkReport(fmt.Sprintf("Native status: %+v",st))}
-    return e
+    return false,e
    };bulkReport(r.String())
   }
  }
- return nil
+ return false,nil
+}
+func observeBulkExit(r result){
+ if bulkExitPending&&r.state==stateReady&&usbFlow.matchesFEL(r.key,r.port){
+  bulkExitPending=false;bulkLine("FEL return verified")
+ }
 }
 func handleBulk(){
+ if bulkExitPending&&!time.Now().Before(bulkExitDeadline){
+  bulkExitPending=false;bulkLine("FEL return not confirmed; use Right after activity stops")
+ }
  for{
   select{case ev:=<-bulkEvents:
    if ev.line!=""{bulkLine(ev.line)}
    if ev.done{
     bulkActive=false;bulkStarted=false
-    if ev.err!=nil{bulkLine("ERROR: "+ev.err.Error())}else if bulkAction=="bench"{bulkLine("PASS: verified data and native counters")}else if bulkAction=="exit"{bulkLine("FEL return requested")}
+    if ev.err!=nil{bulkLine("ERROR: "+ev.err.Error())}else if bulkAction=="bench"{bulkLine("PASS: verified data and native counters")}else if bulkAction=="exit"&&ev.sent{bulkLine("FEL return requested; awaiting verified connection")}
     if bulkAction=="launch"{
      if ev.sent{
       bulkLine("EXECUTE sent; waiting for USB enumeration")
@@ -165,9 +175,10 @@ func handleBulk(){
       finishProtected(!ev.retry,reason)
       if ev.retry{last=result{};bulkLine("Launch refused before uncertain transfer; checking FEL again")}else{last=result{state:stateBlocked,key:bulkKey,port:bulkPort,detail:reason}}
      }
-    }else if bulkAction=="exit"{
+    }else if bulkAction=="exit"&&ev.sent{
      // Do not infer reset from the control acknowledgement; observe actual FEL.
-     usbFlow.deadline=time.Now().Add(enumerationTimeout)
+     bulkExitPending=true;bulkExitDeadline=time.Now().Add(enumerationTimeout)
+     usbFlow.deadline=bulkExitDeadline
      last=result{state:stateBulkWait};usbTestWait=time.Now().Add(2*time.Second)
     }
     generation++;dirty=true

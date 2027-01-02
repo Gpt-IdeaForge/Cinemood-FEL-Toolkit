@@ -72,10 +72,22 @@ func modeFor(r result)(gadgetMode,string){
  return gadgetNone,""
 }
 
+// Normalize the final composite-interface component only; never compare
+// a mere hub number or guessed port.
+func adbPhysicalPort(p string)string{
+ p=strings.ToUpper(p)
+ if i:=strings.LastIndex(p,"#USBMI(");i>=0&&strings.HasSuffix(p,")"){p=p[:i]}
+ return p
+}
+type adbRecoveryPermit struct{port string;until time.Time}
+func(p adbRecoveryPermit)matches(port string,now time.Time)bool{
+ return now.Before(p.until)&&winusb.SamePort(p.port,adbPhysicalPort(port))
+}
 type scanGate struct{
  flow handoff
  blocked,approved bool
  approvedKey string
+ adbRecovery adbRecoveryPermit
 }
 // The matching serial identifies our firmware instance. Location matching
 // additionally ties the observed FEL to the USB attachment when available.
@@ -92,7 +104,7 @@ func (g scanGate) gadget(r result)result{
  return r
 }
 func (g scanGate) felState(key,port string,now time.Time)connectionState{
- if g.blocked&&(!g.approved||key!=g.approvedKey){return stateBlocked}
+ if g.blocked&&(!g.approved||key!=g.approvedKey)&&!g.adbRecovery.matches(port,now){return stateBlocked}
  if g.flow.active()&&!g.flow.matchesFEL(key,port){
   if g.flow.seen||(!g.flow.deadline.IsZero()&&!now.Before(g.flow.deadline)){
    return stateHandoffTimeout
@@ -107,6 +119,7 @@ var (
  recoveryBlocked,recoveryApproved bool
  recoveryKey,recoveryReason string
  recoveryPath string
+ adbRecovery adbRecoveryPermit
 )
 // Persist a small safety interlock, not a diagnostic log or counter. Before
 // a mutating FEL worker begins, an incomplete operation must survive process
@@ -140,7 +153,7 @@ func beginProtected(kind string)error{
  return nil
 }
 func latchRecovery(reason string){
- recoveryBlocked=true;recoveryApproved=false;recoveryKey="";recoveryReason=reason
+ recoveryBlocked=true;recoveryApproved=false;recoveryKey="";recoveryReason=reason;adbRecovery=adbRecoveryPermit{}
  if !recoveryOwned{
   // Preserve a marker if one already exists. In-memory guard remains set
   // if storage is unavailable; warn with the original error as well.
@@ -151,7 +164,7 @@ func latchRecovery(reason string){
 func clearRecovery()bool{
  if recoveryPath==""{latchRecovery("recovery marker path unavailable");return false}
  if e:=os.Remove(recoveryPath);e!=nil&&!os.IsNotExist(e){latchRecovery(e.Error());return false}
- recoveryBlocked=false;recoveryApproved=false;recoveryOwned=false;recoveryKey="";recoveryReason=""
+ recoveryBlocked=false;recoveryApproved=false;recoveryOwned=false;recoveryKey="";recoveryReason="";adbRecovery=adbRecoveryPermit{}
  return true
 }
 func finishProtected(uncertain bool,reason string){
@@ -161,6 +174,7 @@ func finishProtected(uncertain bool,reason string){
 func beginHandoff(mode gadgetMode,key,port,serial string){
  usbFlow=handoff{mode:mode,originKey:key,port:port,serial:serial,deadline:time.Now().Add(enumerationTimeout)}
 }
+func recoveryPermits(r result)bool{return recoveryApproved&&r.key==recoveryKey||adbRecovery.matches(r.port,time.Now())}
 func observeHandoff(r result){
  mode,serial:=modeFor(r)
  if mode!=gadgetNone&&serial!=""{
@@ -172,7 +186,7 @@ func observeHandoff(r result){
   }
  }
  if r.state==stateReady{
-  if recoveryApproved&&r.key==recoveryKey&&!clearRecovery(){return}
+  if recoveryBlocked&&recoveryPermits(r)&&!clearRecovery(){return}
   if usbFlow.active()&&usbFlow.matchesFEL(r.key,r.port){
    if recoveryOwned{clearRecovery()}
    usbFlow=handoff{}
@@ -186,6 +200,9 @@ func confirmRecovery(){
  if last.state!=stateBlocked&&last.state!=stateHandoffTimeout{return}
  g,key:=generation,last.key
  prompt:=tr("Подтверждайте только после завершения всех операций: отключите USB, полностью выключите кубик, затем снова войдите в FEL. Вы действительно выполнили холодный перезапуск? Программа только проверит VERSION; повреждённые данные не восстанавливаются автоматически.","Confirm only after all disk activity has finished: unplug USB, fully power off the projector, then enter FEL again. Have you actually completed a cold restart? The program will only verify VERSION; damaged data is not automatically recovered.")
+ if adbRecovery.until.After(time.Now()){
+  prompt=tr("Это тот же кубик, который был перезагружен из Android? После подтверждения Toolkit проверит FEL. Повреждённые данные не восстанавливаются автоматически.","Is this the same projector rebooted from Android? Toolkit will verify FEL after confirmation. Damaged data is not automatically recovered.")
+ }
  ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(prompt))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
  if ans!=6||generation!=g||dirty||operationActive()||last.key!=key{return}
  if !recoveryBlocked{latchRecovery("Previous USB handoff not confirmed")}

@@ -26,7 +26,7 @@ var(
  usbLED=true
  usbReadOnly=true
  usbSessionReadOnly=true
- usbMiB=128
+ usbMiB=fel.RAMMaxMiB
  usbTestSeen bool
  usbSessionMiB int
 )
@@ -54,8 +54,8 @@ func usbTestBody()string{
  if usbTestSession{
   if last.state==stateMSCParent||last.state==stateMSCParentTimeout||last.state==stateMSCDriverTimeout{return viewFor(last).body}
   if last.state==stateHandoffTimeout||last.state==stateMismatch||last.state==stateBlocked||last.state==stateMSCLost||last.state==stateMSCEjected{return viewFor(last).body}
-  if last.state=="usbtest"&&usbSessionSD{mode:=tr("чтение и запись, write-back","read/write, write-back");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("Windows обнаружила диск. SD-карта по CSD %.2f ГБ (%s). Для смены ПК безопасно извлеките диск и подключите кабель к другому ПК. Для FEL нажмите кнопку извлечения Toolkit или удерживайте «Вправо».","Windows detected a disk. SD card capacity from CSD %.2f GB (%s). For another PC, safely eject and reconnect the cable. To return to FEL, use Toolkit eject or hold Right."),float64(usbSessionBlocks)*512/1e9,mode)}
-  if last.state=="usbtest"{mode:=tr("чтение и запись","read/write");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("Windows обнаружила диск. Запрошено %d МиБ (%s). Безопасное извлечение и отключение кабеля сохраняют RAM при питании; кнопка Toolkit или «Вправо» возвращает в FEL и стирает RAM.","Windows detected a disk. Requested %d MiB (%s). Safe removal and unplugging retain RAM while powered; Toolkit eject or Right returns to FEL and loses RAM."),usbSessionMiB,mode)}
+  if last.state=="usbtest"&&usbSessionSD{mode:=tr("чтение и запись, write-back","read/write, write-back");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("Windows обнаружила диск. SD-карта по CSD %.2f ГБ (%s). Обычное извлечение Windows сохраняет режим USB-диска для другого ПК. Кнопка Toolkit возвращает в FEL (нужны права администратора); или удерживайте «Вправо».","Windows detected a disk. SD card capacity from CSD %.2f GB (%s). Normal Windows safe removal retains USB disk mode for another PC. Toolkit eject returns to FEL (administrator rights required); or hold Right."),float64(usbSessionBlocks)*512/1e9,mode)}
+  if last.state=="usbtest"{mode:=tr("чтение и запись","read/write");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("RAM-диск %d МиБ (%s). Обычное извлечение Windows сохраняет режим USB-диска и данные в RAM при питании: можно подключить к другому ПК. Кнопка Toolkit возвращает в FEL (нужны права администратора); данные RAM теряются. Или удерживайте «Вправо».","RAM disk %d MiB (%s). Normal Windows safe removal retains USB disk mode and RAM data while powered, ready for another PC. Toolkit eject returns to FEL (administrator rights required) and loses RAM data. Or hold Right."),usbSessionMiB,mode)}
   if last.state=="ready"&&!dirty{return tr("FEL снова подтверждён. Можно снова подключить диск или вернуться назад.","FEL is verified again. Reconnect the disk or go back.")}
   return tr("Ожидаем USB Mass Storage или возврат в FEL. Если удержание «Вправо» не помогло, выключите кубик и снова войдите в FEL вручную.","Waiting for USB Mass Storage or FEL re-entry. If holding Right does not help, power off and enter FEL manually.")
  }
@@ -69,7 +69,7 @@ func queueUSBTest(){
  if !fel.RAMSizeOK(mib){return}
  mode:=tr("чтение и запись","read/write");if ro{mode=tr("только чтение","read-only")}
  prompt:=fmt.Sprintf(tr("Подключить RAM-диск %d МиБ (%s)? Для CINEMOOD IVI A33 с 1 ГиБ DDR3L. FEL временно исчезнет; SD не используется. Все данные RAM-диска исчезнут при выходе.","Connect a %d MiB RAM disk (%s)? For CINEMOOD IVI A33 with 1 GiB DDR3L. FEL will temporarily disappear; SD is not used. All RAM disk data is lost on exit."),mib,mode)
- if useSD{prompt=tr("Подключить физическую SD-карту только для чтения? Будут видны все разделы, в том числе RAW. Не форматируйте и не инициализируйте диск. FEL временно исчезнет. Команды записи на SD заблокированы.","Connect the physical SD card read-only? All partitions, including RAW, will be visible. Do not format or initialize the disk. FEL will temporarily disappear. SD write commands are blocked.")}
+ if useSD{prompt=tr("Подключить SD-карту только для чтения? FEL временно исчезнет.","Connect the SD card read-only? FEL will temporarily disappear.")}
  if useSD&&!ro{
   prompt=tr("ВНИМАНИЕ: экспериментальная запись на физическую SD-карту. Windows может самостоятельно записывать данные, в том числе в System Volume Information. Включён кэш отложенной записи: при внезапном отключении данные могут быть потеряны. Используйте резервную копию и безопасное извлечение. Продолжить?","WARNING: experimental write access to the physical SD card. Windows may write data by itself, including to System Volume Information. Write-back caching is enabled: sudden disconnection may lose data. Use a backup and safely eject. Continue?")
  }else if !ro{prompt+="\r\n"+tr("Запись экспериментальна. Не храните единственную копию файлов; сначала проверьте DMA OUT в USB Bulk Benchmark.","Write mode is experimental. Do not store your only copy of files; test DMA OUT in USB Bulk Benchmark first.")}
@@ -202,14 +202,16 @@ func handleUSBTest(){
 func mscLaunchDisposition(sent,retry bool)string{
  if sent{return "wait"};if retry{return "retry"};return "blocked"
 }
+func displaySDMedium()bool{if usbTestActive||usbTestSession{return usbSessionSD};return usbUseSD}
 func renderUSBTest(){
  visible("usbtestlog",page==5)
- for _,n:=range []string{"ramradio","sdradio","ramsize","ramfill","ramro","ramlabel"}{visible(n,page==5)}
+ for _,n:=range []string{"ramradio","sdradio","ramro"}{visible(n,page==5)}
+ for _,n:=range []string{"ramsize","ramfill","ramlabel"}{visible(n,page==5&&!displaySDMedium())}
  if page==5{
   text("ramradio",tr("RAM-диск","RAM disk"));text("sdradio",tr("SD-карта","SD card"))
-  text("ramlabel",tr("Размер:","Size:"));text("ramfill",tr("Заполнить RAM-диск данными","Populate RAM disk with data"));text("ramro",tr("Только чтение","Read-only"))
+  text("ramlabel",tr("Размер:","Size:"));text("ramfill",tr("Заполнять данными","Populate with data"));text("ramro",tr("Только чтение","Read-only"))
   idle:=canUseFEL()&&!usbTestSession
-  useSD:=usbUseSD;if usbTestActive||usbTestSession{useSD=usbSessionSD}
+  useSD:=displaySDMedium()
   enabled("ramradio",idle);enabled("sdradio",idle);enabled("ramsize",idle&&!useSD);enabled("ramro",idle)
   enabled("ramfill",idle&&!useSD);enabled("ramlabel",!useSD)
   send.Call(controls["ramradio"],0xf1,boolCheck(!useSD),0);send.Call(controls["sdradio"],0xf1,boolCheck(useSD),0)
@@ -245,7 +247,7 @@ func updateMSCPage(r result){
 func selectRAMSize(){
  if page!=5||usbUseSD||usbTestSession||!canUseFEL(){return}
  i,_,_:=send.Call(controls["ramsize"],0x147,0,0) // CB_GETCURSEL
- if i<3{usbMiB=[]int{128,256,512}[i];render()}
+ sizes:=fel.RAMSizes();if i<uintptr(len(sizes)){usbMiB=sizes[i];render()}
 }
 
 func selectUSBMedium(useSD bool){

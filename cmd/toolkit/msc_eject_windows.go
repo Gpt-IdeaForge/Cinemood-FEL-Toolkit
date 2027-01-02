@@ -29,10 +29,15 @@ func mscEjectAllowed(r result,launchSerial string)bool{
  if r.state!=stateMSC||winusb.USBTestSerial(r.key)==""||r.port==""||!winusb.SupportsMSCExit(r.hardware)||!strings.EqualFold(r.driver,"USBSTOR")||r.problem!=0{return false}
  return launchSerial==""||strings.EqualFold(winusb.USBTestSerial(r.key),launchSerial)
 }
+func mscEjectPrompt(known,sd bool)string{
+ if known&&sd{return tr("Извлечь SD-карту и вернуться в FEL?","Eject the SD card and return to FEL?")}
+ if known{return tr("Извлечь диск и вернуться в FEL? Содержимое RAM-диска будет потеряно.","Eject the disk and return to FEL? RAM disk contents will be lost.")}
+ return tr("Извлечь диск и вернуться в FEL? Если это RAM-диск, его содержимое будет потеряно.","Eject the disk and return to FEL? If this is a RAM disk, its contents will be lost.")
+}
 func queueMSCEject(){
  if (page!=1&&page!=5)||dirty||operationActive()||mscEjectWaiting||!mscEjectAllowed(last,usbTestSerial){return}
  g,key,port:=generation,last.key,last.port
- prompt:=tr("Завершить Mass Storage и вернуться в FEL? Закройте USB Image Tool, окна диска и другие программы, остановите копирование. Toolkit сначала заблокирует тома и завершит запись; при занятом диске отказ. RAM-диск будет потерян. Для обычного извлечения с сохранением MSC используйте Windows.","Finish Mass Storage and return to FEL? Close USB Image Tool, disk windows and other programs; stop copying. Toolkit first locks volumes and flushes writes; a busy disk is refused. RAM disk data will be lost. To retain MSC, use normal Windows safe removal.")
+ prompt:=mscEjectPrompt(usbTestSession,usbSessionSD)
  ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(prompt))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
  if ans!=6||g!=generation||dirty||operationActive()||last.key!=key||last.port!=port||!mscEjectAllowed(last,usbTestSerial){return}
  mscEjectActive=true;mscEjectStarted=false;mscEjectNotice="";mscEjectKey=key;mscEjectPort=port;mscEjectGeneration=g

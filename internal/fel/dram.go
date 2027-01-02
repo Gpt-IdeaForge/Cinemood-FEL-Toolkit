@@ -33,13 +33,21 @@ func matchDRAM(m dramRegisters,profile []dramReg)(bool,error){
 // PrepareDRAM runs the exact tested initialization binary on the measured
 // A33/1 GiB DDR3L board. Caller has validated PMIC and RTC before entry.
 // This is not a generic Allwinner DRAM training algorithm.
-func RAMSizeOK(mib int)bool{return mib==128||mib==256||mib==512}
+// Physical DDR3L [0x40000000,0x80000000); the first 128 MiB contain
+// reserved regions and MMU tables. Keep a further 32 MiB at the top.
+const RAMBase uint32=0x48000000
+const RAMEnd uint32=0x80000000
+const RAMTopReserveMiB=32
+const RAMMaxMiB=int((RAMEnd-RAMBase)>>20)-RAMTopReserveMiB
+func RAMSizes()[]int{return []int{128,256,512,RAMMaxMiB}}
+func RAMSizeOK(mib int)bool{return mib==128||mib==256||mib==512||mib==RAMMaxMiB}
 func ramSampleAddresses(mib int)[]uint32{
  if !RAMSizeOK(mib){return nil}
  a:=[]uint32{0x47ffb000,0x47ffc000}
  for off:=0;off<mib;off+=128{
-  base:=uint32(0x48000000+off*1024*1024)
-  a=append(a,base,base+0x07fff000)
+  base:=RAMBase+uint32(off)*1024*1024
+  span:=min(128,mib-off)
+  a=append(a,base,base+uint32(span)*1024*1024-4096)
  }
  return a
 }

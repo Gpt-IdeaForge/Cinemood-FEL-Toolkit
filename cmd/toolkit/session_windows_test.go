@@ -54,3 +54,12 @@ func TestRecoveryMarker(t *testing.T){
  if recoveryBlocked||recoveryOwned{t.Fatal("successful transaction not released")}
  if _,e:=os.Stat(recoveryPath);!os.IsNotExist(e){t.Fatalf("marker remains: %v",e)}
 }
+
+func TestADBRecoveryGate(t *testing.T){
+ now:=time.Now()
+ g:=scanGate{blocked:true,adbRecovery:adbRecoveryPermit{port:"PCI#USB(1)",until:now.Add(time.Second)}}
+ if g.felState("FEL-A","PCI#USB(1)",now)!=stateReady{t.Fatal("confirmed port rejected")}
+ if g.felState("FEL-B","PCI#USB(2)",now)!=stateBlocked||g.felState("FEL-B","",now)!=stateBlocked{t.Fatal("unrelated FEL accepted")}
+ if g.felState("FEL-A","PCI#USB(1)",now.Add(time.Second))!=stateBlocked{t.Fatal("expired permission")}
+ if adbPhysicalPort("PCI#USB(1)#USBMI(1)")!="PCI#USB(1)"{t.Fatal("composite port not normalized")}
+}

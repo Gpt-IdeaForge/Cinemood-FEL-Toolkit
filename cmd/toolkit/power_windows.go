@@ -46,7 +46,7 @@ func powerBody()string{
    if powerStopping{return tr("Останавливаем мониторинг…","Stopping monitoring…")}
    return tr("Инициализация PMIC и чтение параметров аккумулятора…","Initializing PMIC and reading battery parameters…")
   }
-  return tr("Мониторинг показывает напряжение, токи заряда и разряда,\r\nсостояние зарядки и процент заряда по PMIC.\r\nОбновление каждые 30 секунд. Настройки зарядки не меняются.","Monitoring displays voltage, charge/discharge currents,\r\ncharging status and the PMIC fuel-gauge percentage.\r\nUpdates every 30 seconds. Charging settings are not changed.")
+  return tr("Мониторинг показывает напряжение, токи заряда и разряда,\r\nсостояние зарядки и процент заряда по PMIC.\r\nПервый замер сразу, затем каждые 30 секунд. Настройки зарядки не меняются.","Monitoring displays voltage, charge/discharge currents,\r\ncharging status and the PMIC fuel-gauge percentage.\r\nFirst sample immediately, then every 30 seconds. Charging settings are not changed.")
  }
  s:=latestSample
  voltage:=fmt.Sprintf("%.3f",s.Voltage)
@@ -137,14 +137,21 @@ func runPower(ctx context.Context,key,kind string)(out powerEvent){
  p,e:=power.Open(m);if e!=nil{out.err=e;return}
  if kind=="poweroff"{out.sent,out.err=p.PowerOff();return}
  if kind!="monitor"{out.err=fmt.Errorf("unknown power operation");return}
- for ctx.Err()==nil{
-  s,e:=p.ReadBattery()
-  if e!=nil{out.err=e;return}
-  select{case powerEvents<-powerEvent{sample:&s}:case <-ctx.Done():return}
-  timer:=time.NewTimer(monitorInterval)
-  select{case <-timer.C:case <-ctx.Done():timer.Stop();return}
- }
+ out.err=monitorSamples(ctx,monitorInterval,p.ReadBattery,func(s power.Sample)bool{
+  select{case powerEvents<-powerEvent{sample:&s}:return true;case <-ctx.Done():return false}
+ })
  return
+}
+
+// Read first, then wait. No initial ticker delay; cancellation stops the wait.
+func monitorSamples(ctx context.Context,interval time.Duration,read func()(power.Sample,error),publish func(power.Sample)bool)error{
+ for ctx.Err()==nil{
+  s,e:=read();if e!=nil{return e}
+  if ctx.Err()!=nil||!publish(s){return nil}
+  timer:=time.NewTimer(interval)
+  select{case <-timer.C:case <-ctx.Done():timer.Stop();return nil}
+ }
+ return nil
 }
 
 func handlePowerEvents(){

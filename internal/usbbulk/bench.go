@@ -32,7 +32,7 @@ type Run struct{ Mode,BlockKiB,MiB int; Seconds float64; Status Status }
 func(r Run) String()string{
  name:=[]string{"PIO IN","DMA IN","PIO OUT+verify","DMA OUT+verify"}[r.Mode]
  b:=float64(r.MiB)*1048576
- return fmt.Sprintf("%s | %d KiB | %d MiB | %.3f s | %.2f MB/s (%.2f MiB/s) | PIO %d B | DMA %d B / %d | IRQ/err %d | mismatches %d | native %.3f s",
+ return fmt.Sprintf("%s | %d KiB | %d MiB | host %.3f s | %.2f MB/s (%.2f MiB/s) | PIO %d B | DMA %d B / %d | error %d | mismatches %d | native %.3f s",
  name,r.BlockKiB,r.MiB,r.Seconds,b/r.Seconds/1e6,b/r.Seconds/1048576,r.Status.PIO,r.Status.DMA,r.Status.Transactions,r.Status.Error,r.Status.Mismatches,float64(r.Status.Ticks)/24e6)
 }
 func writeAll(w io.Writer,b []byte)error{

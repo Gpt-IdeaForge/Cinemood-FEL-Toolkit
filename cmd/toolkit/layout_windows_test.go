@@ -101,3 +101,14 @@ func TestMSCEjectButtonLayout(t *testing.T){
   }
  }
 }
+
+func TestMediumOptions(t *testing.T){
+ for _,dpi:=range []int{96,120,144,192,240,288}{
+  u:=func(n int)int{return units(n,dpi)}
+  s:=layoutSpec{width:u(650),height:u(560),dpi:dpi,tool:5,operations:true,log:true,bodyHeight:u(78)}
+  checkLayout(t,s);p:=makeLayout(s)
+  if p["ramradio"].y>=p["sdradio"].y||p["sdradio"].y>=p["ramro"].y||p["ramfill"].y!=p["ramradio"].y||p["ramfill"].x<=p["ramsize"].x{t.Fatal("RAM options not on RAM row")}
+  s.sdMedium=true;checkLayout(t,s);p=makeLayout(s)
+  for _,n:=range []string{"ramlabel","ramsize","ramfill"}{if _,ok:=p[n];ok{t.Fatal("RAM-only control in SD layout")}}
+ }
+}

@@ -1,6 +1,7 @@
 package main
 
 import(
+ "context"
  "strings"
  "testing"
  "time"
@@ -19,4 +20,14 @@ func TestPowerMonitorText(t *testing.T){
  if !strings.Contains(powerBody(),"3.847 V")||!strings.Contains(powerBody(),"41%")||!strings.Contains(formatPowerLog(),"743 mA"){t.Fatal("missing English sample information")}
  latestSample.GaugeValid=false
  if strings.Contains(powerBody(),"41%"){t.Fatal("invalid SOC displayed as valid")}
+}
+
+func TestMonitorFirstSampleAndCancellation(t *testing.T){
+ ctx,cancel:=context.WithTimeout(context.Background(),time.Second)
+ defer cancel()
+ reads,published:=0,0
+ e:=monitorSamples(ctx,time.Hour,func()(power.Sample,error){reads++;return power.Sample{SOC:30},nil},func(s power.Sample)bool{
+  published++;if s.SOC!=30{t.Fatal("wrong sample")};cancel();return true
+ })
+ if e!=nil||reads!=1||published!=1{t.Fatalf("first sample delayed or repeated: %d %d %v",reads,published,e)}
 }

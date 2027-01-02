@@ -21,7 +21,7 @@ var appVersion=buildinfo.Version
 var windowTitle="Cinemood FEL Toolkit v"+appVersion
 const (
  wmDestroy=2;wmClose=0x10;wmCommand=0x111;wmTimer=0x113;wmDeviceChange=0x219;wmSetFont=0x30;wmCtlColorEdit=0x133;wmCtlColorStatic=0x138;wmDrawItem=0x2b;wmSetCursor=0x20
- idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118;idBulk=120;idRunBulk=121;idBulkExit=123;idRAMRO=124;idRAMRadio=125;idSDRadio=126;idMSCExit=127;idLEDInfo=128;idLEDEnable=129
+ idLang=101;idLink=102;idNext=105;idBack=106;idLogo=107;idChatLogo=108;idReboot=109;idMonitor=110;idPowerOff=111;idRestart=112;idSD=113;idRunSD=114;idUSBTest=115;idRunUSBTest=116;idRAMFill=117;idRAMSize=118;idBulk=120;idRunBulk=121;idBulkExit=123;idRAMRO=124;idRAMRadio=125;idSDRadio=126;idMSCExit=127;idLEDInfo=128;idLEDEnable=129;idLEDDotBase=140
 )
 var(
  user=syscall.NewLazyDLL("user32.dll")
@@ -55,6 +55,8 @@ var(
  module=kernel.NewProc("GetModuleHandleW")
  createFont=gdi.NewProc("CreateFontW")
  createBrush=gdi.NewProc("CreateSolidBrush")
+ createPen=gdi.NewProc("CreatePen")
+ ellipse=gdi.NewProc("Ellipse")
  deleteObject=gdi.NewProc("DeleteObject")
  setBkMode=gdi.NewProc("SetBkMode")
  setBkColor=gdi.NewProc("SetBkColor")
@@ -105,7 +107,7 @@ type drawItem struct {
  Rect rectangle
  ItemData uintptr
 }
-type adbTarget struct{ serial,key,description string }
+type adbTarget struct{ serial,key,description,port string }
 type result struct{ generation uint64; state connectionState; detail,driver,key,port,hardware string; ver fel.Version; problem uint32; targets []adbTarget }
 type rebootResult struct{ sent bool; err error }
 func w(s string)*uint16{p,_:=syscall.UTF16PtrFromString(s);return p}
@@ -133,14 +135,14 @@ func enabled(name string,b bool){n:=uintptr(0);if b{n=1};enable.Call(controls[na
 func makeFont(size,weight int,underline uintptr)uintptr{
  h,_,_:=createFont.Call(uintptr(-px(size)),0,0,0,uintptr(weight),0,underline,0,1,0,0,5,0,uintptr(unsafe.Pointer(w("Segoe UI"))));return h
 }
-type ledLegendEntry struct{ru,en string; color uintptr; glyph string}
+type ledLegendEntry struct{ru,en string; color uintptr}
 var ledLegend=[]ledLegendEntry{
- {"Синий — SD-карта","Blue — SD card",rgb(37,99,235),"●"},
- {"Белый — RAM-диск","White — RAM disk",rgb(80,80,80),"○"},
- {"Красный — запись и сброс кэша","Red — writing and flushing",rgb(220,38,38),"●"},
- {"Зелёный — чтение","Green — reading",rgb(22,144,65),"●"},
- {"Пурпурный — кабель отключён","Purple — cable disconnected",rgb(170,38,190),"●"},
- {"Жёлтый — критическая ошибка","Yellow — critical error",rgb(190,144,0),"●"},
+ {"Синий — SD-карта","Blue — SD card",rgb(37,99,235)},
+ {"Белый — RAM-диск","White — RAM disk",rgb(255,255,255)},
+ {"Красный — запись и сброс кэша","Red — writing and flushing",rgb(220,38,38)},
+ {"Зелёный — чтение","Green — reading",rgb(22,144,65)},
+ {"Пурпурный — кабель отключён","Purple — cable disconnected",rgb(170,38,190)},
+ {"Жёлтый — критическая ошибка","Yellow — critical error",rgb(255,213,0)},
 }
 func ledLegendName(i int,dot bool)string{
  if dot{return fmt.Sprintf("leddot%d",i)}
@@ -169,7 +171,8 @@ func initUI(){
  button("ledinfo",idLEDInfo,0,0,1,1)
  add("ledenable","BUTTON",0x00010003,idLEDEnable,0,0,1,1,font)
  for i:=range ledLegend{
-  label(ledLegendName(i,true),0,0,1,1,statusFont)
+  add(ledLegendName(i,true),"STATIC",0x0d,idLEDDotBase+i,0,0,1,1,font)
+  // SS_OWNERDRAW: exact centered shape independent of font glyph metrics.
   label(ledLegendName(i,false),0,0,1,1,font)
  }
  button("runbulk",idRunBulk,0,0,1,1)
@@ -181,8 +184,8 @@ func initUI(){
  add("ramfill","BUTTON",0x00010003,idRAMFill,0,0,1,1,font)
  label("ramlabel",0,0,1,1,font)
  add("ramsize","COMBOBOX",0x00210003,idRAMSize,0,0,1,100,font)
- for _,size:=range []string{"128 MiB","256 MiB","512 MiB"}{send.Call(controls["ramsize"],0x143,0,uintptr(unsafe.Pointer(w(size))))}
- send.Call(controls["ramsize"],0x14e,0,0)
+ sizes:=fel.RAMSizes();for _,size:=range sizes{send.Call(controls["ramsize"],0x143,0,uintptr(unsafe.Pointer(w(fmt.Sprintf("%d MiB",size)))))}
+ send.Call(controls["ramsize"],0x14e,uintptr(len(sizes)-1),0)
  send.Call(controls["ramradio"],0xf1,1,0);send.Call(controls["ramro"],0xf1,1,0)
  label("body",0,0,1,1,font)
  add("bodyScroll","EDIT",0x00a10844,0,0,0,1,1,font)
@@ -219,7 +222,7 @@ func viewFor(r result) connectionView {
  case "usbtest":
   v.status=tr("●  USB-диск обнаружен Windows","●  Windows disk interface detected")
   v.detail=r.detail;v.heading="USB Mass Storage"
-  v.body=tr("Кубик работает как USB Mass Storage. Обычное извлечение и отключение кабеля сохраняют режим. Кнопка Toolkit или «Вправо» возвращает в FEL. RAM при возврате теряется.","The projector is in USB Mass Storage mode. Normal removal and unplugging retain MSC. Toolkit eject or Right returns to FEL; RAM is lost on return.")
+  v.body=tr("Обычное извлечение Windows сохраняет режим USB-диска и данные RAM при питании: можно подключить к другому ПК. Кнопка Toolkit возвращает в FEL (нужны права администратора); данные RAM теряются. Или удерживайте «Вправо».","Normal Windows safe removal retains USB disk mode and RAM data while powered, ready for another PC. Toolkit eject returns to FEL (administrator rights required) and loses RAM data. Or hold Right.")
  case "usbtest_ejected":
   v.status=tr("○  USB-диск извлечён","○  USB disk ejected")
   v.detail=r.detail;v.heading="USB Mass Storage"
@@ -237,7 +240,7 @@ func viewFor(r result) connectionView {
   v.status=tr("●  FEL с драйвером · Allwinner A33","●  FEL with driver · Allwinner A33")
   v.detail=fmt.Sprintf("USB 1F3A:EFE8  |  WinUSB  |  SoC 0x%04X  |  FEL %d\r\nScratchpad: 0x%08X",r.ver.SoC,r.ver.Protocol,r.ver.Scratchpad)
   v.heading=tr("Устройство готово","Device ready")
-  v.body=tr("Соединение подтверждено ответом BootROM. Наличие SD-карты не требуется.\r\nНе рекомендуется работать при низком заряде аккумулятора. Вход в FEL проверен при нормальном заряде и полном разряде; перед операциями зарядите кубик.\r\nНажмите «Далее», чтобы перейти к операциям.","The BootROM response confirms the connection. An SD card is not required.\r\nUsing Toolkit with a low battery is not recommended. FEL entry has been verified with a normal charge and a fully discharged battery; charge the projector before operations.\r\nClick Next to continue to operations.")
+  v.body=tr("Соединение подтверждено ответом BootROM. Наличие SD-карты не требуется.\r\nРекомендуемый заряд аккумулятора — не менее 30%. Не работайте при низком заряде. Вход в FEL проверен при нормальном заряде и полном разряде; перед операциями зарядите кубик.\r\nНажмите «Далее», чтобы перейти к операциям.","The BootROM response confirms the connection. An SD card is not required.\r\nRecommended battery charge: at least 30%. Avoid using Toolkit with a low battery. FEL entry has been verified with a normal charge and a fully discharged battery; charge the projector before operations.\r\nClick Next to continue to operations.")
  case "driver":
   v.status=tr("●  FEL без драйвера WinUSB","●  FEL without WinUSB driver")
   v.detail=tr("USB 1F3A:EFE8  |  Драйвер: ","USB 1F3A:EFE8  |  Driver: ")+r.driver
@@ -251,6 +254,11 @@ func viewFor(r result) connectionView {
   v.detail=r.detail;v.heading=tr("Требуется холодный перезапуск","Cold restart required")
   v.body=tr("Прежняя операция не подтверждена. Не отправляем команды в FEL. После завершения всех операций с диском отключите USB, полностью выключите кубик и снова войдите в FEL. Затем подтвердите холодный перезапуск.","The previous operation was not confirmed. No FEL commands are sent. After all disk operations finish, unplug USB, fully power off the projector and enter FEL again. Then confirm the cold restart.")
   v.linkText=tr("Подтвердить холодный перезапуск","Confirm cold restart");v.linkURL="confirm-recovery"
+  if adbRecovery.until.After(time.Now()){
+   v.heading=tr("Подтвердите возврат из Android","Confirm return from Android")
+   v.body=tr("Обнаружен FEL, но USB-порт не удалось однозначно сопоставить с ADB. Подтвердите, что это тот же кубик, перезагруженный из Android.","FEL is detected, but its USB port could not be matched to ADB. Confirm this is the same projector rebooted from Android.")
+   v.linkText=tr("Подтвердить устройство","Confirm device")
+  }
  case "handoff_timeout","session_mismatch":
   v.status=tr("○  Переход USB не подтверждён","○  USB transition unconfirmed")
   v.detail=r.detail;v.heading=tr("Восстановление соединения","Recover connection")
@@ -340,6 +348,12 @@ func viewFor(r result) connectionView {
 }
 func recoveryDiscoveryView(v connectionView,r result,blocked bool,reason string)connectionView{
  if !blocked||(!strings.HasPrefix(string(r.state),"adb")&&r.state!="none"&&r.state!="unknown"){return v}
+ if strings.HasPrefix(string(r.state),"adb")&&v.adbAction{
+  v.heading=tr("Переведите кубик в FEL","Switch the projector to FEL")
+  if reason!=""{v.detail+="\r\n"+tr("Незавершённая операция: ","Unconfirmed operation: ")+reason}
+  v.body+=tr("\r\nЕсть незавершённая операция. Перезагрузка из ADB доступна после подтверждения; Toolkit проверит возврат в FEL.","\r\nAn earlier operation is unconfirmed. ADB reboot is available after confirmation; Toolkit will verify FEL.")
+  return v
+ }
  v.adbEnabled=false
  v.heading=tr("Требуется холодный перезапуск","Cold restart required")
  if reason!=""{v.detail+="\r\n"+tr("Незавершённая операция: ","Unconfirmed operation: ")+reason}
@@ -363,7 +377,7 @@ func render(){
  for i,e:=range ledLegend{
   dot,name:=ledLegendName(i,true),ledLegendName(i,false)
   visible(dot,page==7);visible(name,page==7)
-  if page==7{text(dot,e.glyph);text(name,tr(e.ru,e.en))}
+  if page==7{text(name,tr(e.ru,e.en))}
  }
  enabled("back",!operationActive()&&!mscEjectWaiting)
  for _,name:=range []string{"poweroff","restart","sd","usbtest"}{visible(name,page==2)}
@@ -419,7 +433,7 @@ func render(){
  text("status",v.status);text("detail",v.detail)
  text("instructions",v.heading);text("body",v.body)
  activeURL=v.linkURL
- activeADB=v.adbAction&&v.adbEnabled&&!operationActive()&&!dirty&&!mscEjectWaiting&&!recoveryBlocked&&!usbFlow.active()
+ activeADB=v.adbAction&&v.adbEnabled&&!operationActive()&&!dirty&&!mscEjectWaiting&&(!usbFlow.active()||recoveryBlocked)
  text("recommendationLink",v.linkText)
  visible("recommendationLink",v.linkURL!="")
  visible("reboot",v.adbAction);enabled("reboot",activeADB)
@@ -467,7 +481,14 @@ func adbConnection(usb []winusb.Device,server []adbserver.Device)result{
    desc:=d.Serial
    if d.Model!=""{desc+=" | "+d.Model}
    desc+=" | "+d.State
-   r.targets=append(r.targets,adbTarget{serial:d.Serial,description:desc})
+   // A composite USB interface may not expose its device serial in the
+   // instance suffix. A single physical USB ADB + single local transport
+   // can be paired for recovery; network/emulator targets cannot.
+   port:=""
+   if !strings.Contains(d.Serial,":")&&!strings.HasPrefix(d.Serial,"emulator-"){
+    if len(usb)==1&&len(server)==1{port=adbPhysicalPort(usb[0].Location)}
+   }
+   r.targets=append(r.targets,adbTarget{serial:d.Serial,description:desc,port:port})
   }
   if r.detail!=""{r.detail+="\r\n"}
   r.detail+="ADB: "+r.targets[0].description
@@ -480,7 +501,7 @@ func adbConnection(usb []winusb.Device,server []adbserver.Device)result{
  r.state="adb"
  for _,d:=range usb{
   desc:=deviceDetail([]winusb.Device{d})+"\r\n"+d.Instance
-  r.targets=append(r.targets,adbTarget{key:d.Instance,description:desc})
+  r.targets=append(r.targets,adbTarget{key:d.Instance,description:desc,port:adbPhysicalPort(d.Location)})
  }
  if len(usb)>1{r.state="adb_multiple"}else{
   d:=usb[0]
@@ -555,6 +576,7 @@ func rebootTarget(target adbTarget)(bool,error){
 func selectADBTarget(targets []adbTarget)(adbTarget,bool){
  for i,target:=range targets{
   prompt:=tr("Перезагрузить это устройство в FEL?","Reboot this device into FEL?")+"\r\n\r\n"+target.description
+  if recoveryBlocked{prompt+=tr("\r\n\r\nПредыдущая FEL-операция не подтверждена. Завершите работу с дисками. Продолжить перезагрузку из Android?","\r\n\r\nAn earlier FEL operation is unconfirmed. Finish all disk activity. Continue reboot from Android?")}
   flags:=uintptr(0x124) // Yes / No, confirmation
   if len(targets)>1{
    flags=0x123 // Yes / No / Cancel, confirmation
@@ -571,7 +593,7 @@ func startScan(force bool){
  if busy{if force{dirty=true};return}
  busy=true
  if force{dirty=true}
- gate:=scanGate{flow:usbFlow,blocked:recoveryBlocked,approved:recoveryApproved,approvedKey:recoveryKey}
+ gate:=scanGate{flow:usbFlow,blocked:recoveryBlocked,approved:recoveryApproved,approvedKey:recoveryKey,adbRecovery:adbRecovery}
  g:=generation
  go func(){
   r:=scan(gate);r.generation=g;results<-r
@@ -587,7 +609,10 @@ func tick(){
  select{
  case r:=<-rebootResults:
   rebootPending=false;rebootStarted=false;generation++;dirty=true
-  if r.sent{transitionUntil=time.Now().Add(15*time.Second)}
+  if r.sent{
+   transitionUntil=time.Now().Add(15*time.Second)
+   if recoveryBlocked{adbRecovery=adbRecoveryPermit{port:rebootQueued.port,until:time.Now().Add(enumerationTimeout)};usbFlow=handoff{}}
+  }
   if r.err!=nil&&!r.sent{msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(r.err.Error()))),uintptr(unsafe.Pointer(w(tr("Команда не отправлена","Command not sent")))),0x30)}
   if r.err!=nil&&r.sent{
    note:=tr("Команда отправлена, но подтверждение не получено. Проверяем состояние USB.\r\n","Command sent, but acknowledgment was not received. Checking USB state.\r\n")+r.err.Error()
@@ -607,7 +632,8 @@ func tick(){
    startScan(true);return
   }
   if r.state==stateBlocked{r.detail=recoveryReason}
-  if r.state==stateReady&&recoveryBlocked&&(!recoveryApproved||r.key!=recoveryKey){r.state=stateBlocked;r.detail=recoveryReason}
+  if r.state==stateReady&&recoveryBlocked&&!recoveryPermits(r){r.state=stateBlocked;r.detail=recoveryReason}
+  observeBulkExit(r)
   observeHandoff(r)
   if r.state==stateReady&&recoveryBlocked{r.state=stateBlocked;r.detail=recoveryReason}
   if r.state==stateHandoffTimeout&&usbFlow.active()&&recoveryOwned{
@@ -733,6 +759,19 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
   // Draw inline links with an underline, link color and keyboard focus.
   // LPARAM is a pointer to a Windows-owned DRAWITEMSTRUCT for this message.
   item:=(*drawItem)(*(*unsafe.Pointer)(unsafe.Pointer(&lp)))
+  if item!=nil&&item.CtlID>=idLEDDotBase&&item.CtlID<idLEDDotBase+uint32(len(ledLegend)){
+   fillRect.Call(item.HDC,uintptr(unsafe.Pointer(&item.Rect)),whiteBrush)
+   entry:=ledLegend[item.CtlID-idLEDDotBase]
+   brush,_,_:=createBrush.Call(entry.color);pen,_,_:=createPen.Call(0,uintptr(max(1,units(1,layoutDPI))),rgb(102,110,120))
+   if brush!=0&&pen!=0{
+    ob,_,_:=selectObject.Call(item.HDC,brush);op,_,_:=selectObject.Call(item.HDC,pen)
+    d:=int32(units(10,layoutDPI));x:=(item.Rect.Left+item.Rect.Right-d)/2;y:=(item.Rect.Top+item.Rect.Bottom-d)/2
+    ellipse.Call(item.HDC,uintptr(x),uintptr(y),uintptr(x+d),uintptr(y+d))
+    selectObject.Call(item.HDC,op);selectObject.Call(item.HDC,ob)
+   }
+   if pen!=0{deleteObject.Call(pen)};if brush!=0{deleteObject.Call(brush)}
+   return 1
+  }
   if item!=nil&&item.CtlID==idLogo{paintBrand(item.HDC,item.Rect,ideaLogo,"IdeaForge",item.ItemState&0x10!=0);return 1}
   if item!=nil&&item.CtlID==idChatLogo{paintBrand(item.HDC,item.Rect,chatLogo,"ChatGPT",item.ItemState&0x10!=0);return 1}
   if item!=nil&&(item.CtlID==idLang||item.CtlID==idLink||item.CtlID==idBack){
@@ -771,7 +810,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
    if last.state=="ready"&&!dirty{color=rgb(0,119,89)}else if last.state=="error"||last.state=="openerror"||last.state=="driver"||last.state=="unsupported"||last.state=="unknown"||last.state=="adb_driver"||last.state=="adb_auth"||last.state=="adb_offline"||last.state=="adb_multiple"{color=rgb(161,82,0)}else{color=rgb(37,95,148)}
   }
   if lp==controls["version"]{color=rgb(88,105,120)}
-  if page==7{for i,e:=range ledLegend{if lp==controls[ledLegendName(i,true)]{color=e.color;break}}}
+  
   setTextColor.Call(wp,color)
   return whiteBrush
  }

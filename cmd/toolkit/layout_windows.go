@@ -88,7 +88,7 @@ type uiRect struct{x,y,w,h int}
 type layoutSpec struct{
  width,height,dpi int
  statusHeight,detailHeight,titleHeight,bodyHeight int
- operations,adb,link,log,msc bool
+ operations,adb,link,log,msc,sdMedium bool
  tool int // 0 legacy test/connection, 2 dashboard, 3 monitor, 4 SD
 }
 func units(n,dpi int)int{return (n*dpi+48)/96}
@@ -142,28 +142,26 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   for i:=range ledLegend{
    x:=m+(i%2)*(bw+gap)
    put(ledLegendName(i,true),x,y,u(20),u(22))
-   put(ledLegendName(i,false),x+u(24),y,bw-u(24),u(22))
+   put(ledLegendName(i,false),x+u(24),y+u(3),bw-u(24),u(19))
    if i%2==1{y+=u(24)}
   }
   y+=u(6)
  }else if s.tool==5{
-  put("ramradio",m,y,u(140),u(24));put("sdradio",m+u(150),y,u(190),u(24))
-  put("ramlabel",m+u(350),y+u(3),u(58),u(20));put("ramsize",m+u(410),y,u(105),u(24))
-  y+=u(28)
-  put("ramro",m,y,u(140),u(24));put("ramfill",m+u(150),y,u(275),u(24))
-  y+=u(28)+u(5)
+  put("ramradio",m,y,u(135),u(24))
+  if !s.sdMedium{
+   put("ramlabel",m+u(145),y+u(3),u(58),u(20))
+   put("ramsize",m+u(205),y,u(110),u(24))
+   put("ramfill",m+u(325),y,content-u(325),u(24))
+  }
+  y+=u(27)
+  put("sdradio",m,y,u(190),u(24));y+=u(27)
+  put("ramro",m+u(18),y,u(190),u(24));y+=u(28)+u(5)
   bw:=(content-gap)/2;put("runusbtest",m,y,bw,u(32));put("mscexit",m+bw+gap,y,content-bw-gap,u(32));y+=u(32)+u(12)
  }else if s.tool==6{
   bw:=(content-gap)/2;put("runbulk",m,y,bw,u(32));put("bulkexit",m+bw+gap,y,content-bw-gap,u(32));y+=u(32)+u(12)
  }else if s.tool==3||s.tool==4{
-  name:="monitor";if s.tool==4{name="runsd"};if s.tool==5{name="runusbtest"}
+  name:="monitor";if s.tool==4{name="runsd"}
   put(name,m,y,min(content,u(218)),u(32))
-  y+=u(32)+u(12)
- }else if s.operations{
-  bw:=(content-2*gap)/3
-  put("monitor",m,y,bw,u(32))
-  put("poweroff",m+bw+gap,y,bw,u(32))
-  put("restart",m+2*(bw+gap),y,content-2*(bw+gap),u(32))
   y+=u(32)+u(12)
  }else if s.msc{
   put("mscexit",m,y,min(content,u(275)),u(32));y+=u(32)+u(8)
@@ -219,7 +217,7 @@ func layoutUI(){
   detailHeight:measure(dc,font,v.detail,inner),
   titleHeight:measure(dc,titleFont,v.heading,inner),
   bodyHeight:measure(dc,font,v.body,inner),
-  operations:page>1,tool:page,adb:v.adbAction,link:v.linkURL!="",log:renderedLog,msc:page==1&&(last.state==stateMSC||last.state==stateMSCParent||last.state==stateMSCParentTimeout||mscEjectActive||mscEjectWaiting)}
+  operations:page>1,tool:page,sdMedium:displaySDMedium(),adb:v.adbAction,link:v.linkURL!="",log:renderedLog,msc:page==1&&(last.state==stateMSC||last.state==stateMSCParent||last.state==stateMSCParentTimeout||mscEjectActive||mscEjectWaiting)}
  releaseDC.Call(mainWindow,dc)
  plan:=makeLayout(s)
  for name,r:=range plan{

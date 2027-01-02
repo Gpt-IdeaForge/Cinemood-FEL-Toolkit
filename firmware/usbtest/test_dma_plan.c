@@ -17,7 +17,9 @@ static void rx_config(void){
 }
 int main(void){
  rx_config();
- for(uint32_t blocks=RAM_MIN_BLOCKS;blocks<=RAM_MAX_BLOCKS;blocks*=2){
+ const uint32_t sizes[]={RAM_MIN_BLOCKS,2*RAM_MIN_BLOCKS,4*RAM_MIN_BLOCKS,RAM_MAX_BLOCKS};
+ for(unsigned i=0;i<sizeof(sizes)/sizeof(sizes[0]);i++){
+  uint32_t blocks=sizes[i];
   uint32_t end=RAM_BASE+blocks*512u;
   assert(dma_chunk(RAM_BASE,512,blocks,512)==0);
   assert(dma_chunk(RAM_BASE,4096,blocks,512)==4096);
@@ -32,6 +34,8 @@ int main(void){
   assert(!dma_chunk(RAM_BASE,0xffffffffu,blocks,512));
  }
  assert(!dma_chunk(RAM_BASE,4096,0,512));
+ assert(RAM_BASE+RAM_MAX_BLOCKS*512u==RAM_END-RAM_TOP_RESERVE);
+ assert(!ramdisk_size_ok(RAM_MAX_BLOCKS+1));
  // A 29 s pause is allowed, a 30 s pause expires, including timer wrap.
  const uint32_t since=0xffff0000u;
  assert(!msc_host_wait_expired(since+29u*24000000u,since));

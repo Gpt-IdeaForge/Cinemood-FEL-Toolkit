@@ -123,9 +123,19 @@ func TestRecoveryDoesNotHideADB(t *testing.T){
  for _,en:=range []bool{false,true}{
   english=en
   v:=recoveryDiscoveryView(viewFor(r),r,true,"Power monitor")
-  if !v.adbAction||v.adbEnabled||!strings.Contains(v.detail,"Power monitor"){t.Fatalf("recovery state unclear: %+v",v)}
+  if !v.adbAction||!v.adbEnabled||!strings.Contains(v.detail,"Power monitor"){t.Fatalf("recovery state unclear: %+v",v)}
   n:=result{state:"none"}
   v=recoveryDiscoveryView(viewFor(n),n,true,"Power monitor")
   if !strings.Contains(v.detail,"Power monitor")||v.adbEnabled{t.Fatal("missing recovery reason without device")}
+ }
+}
+
+func TestEjectConfirmationByMedium(t *testing.T){
+ defer func(){english=false}()
+ for _,en:=range []bool{false,true}{
+  english=en
+  ram,sd,unknown:=mscEjectPrompt(true,false),mscEjectPrompt(true,true),mscEjectPrompt(false,false)
+  if !strings.Contains(ram,"RAM")||strings.Contains(sd,"RAM")||!strings.Contains(unknown,"RAM"){t.Fatal("wrong medium warning")}
+  for _,s:=range []string{ram,sd,unknown}{if strings.Contains(s,"USB Image Tool")||strings.Contains(s,"MSC"){t.Fatal("old eject prompt")}}
  }
 }

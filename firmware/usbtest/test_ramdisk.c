@@ -58,4 +58,4 @@ static void check(unsigned blocks){
  assert(ramdisk_init(d,blocks,0,seed));for(unsigned i=0;i<sz;i++)assert(!d[i]);
  free(d);printf("PASS: %u MiB FAT32, directory/file data, RAM BOT bounds, RO/RW, eject and blank disk\n",blocks/2048);
 }
-int main(void){check(262144);check(524288);check(1048576);}
+int main(void){check(262144);check(524288);check(1048576);check(RAM_MAX_BLOCKS);}

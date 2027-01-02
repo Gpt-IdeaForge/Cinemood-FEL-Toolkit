@@ -26,11 +26,11 @@ func TestUSBTestTerminalOnly(t *testing.T){
 }
 
 func TestRAMSizeProfiles(t *testing.T){
- for _,m:=range []int{128,256,512}{
+ for _,m:=range RAMSizes(){
   a:=ramSampleAddresses(m)
-  if len(a)!=2+2*m/128||a[len(a)-1]!=0x48000000+uint32(m)*1024*1024-4096{t.Fatalf("bad memory range %d: %x",m,a)}
+  if len(a)!=2+2*((m+127)/128)||a[len(a)-1]!=0x48000000+uint32(m)*1024*1024-4096{t.Fatalf("bad memory range %d: %x",m,a)}
  }
- for _,m:=range []int{-1,0,64,129,1024}{if RAMSizeOK(m)||ramSampleAddresses(m)!=nil{t.Fatalf("accepted %d",m)}}
+ for _,m:=range []int{-1,0,64,129,513,RAMMaxMiB-1,RAMMaxMiB+1,1024}{if RAMSizeOK(m)||ramSampleAddresses(m)!=nil{t.Fatalf("accepted %d",m)}}
 }
 
 func TestRAMHashReference(t *testing.T){
