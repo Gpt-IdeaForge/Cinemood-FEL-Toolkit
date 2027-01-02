@@ -123,8 +123,8 @@ var (
 )
 // Persist a small safety interlock, not a diagnostic log or counter. Before
 // a mutating FEL worker begins, an incomplete operation must survive process
-// termination. Only verified completion or explicit cold restart + VERSION
-// may remove the marker.
+// termination. Only verified completion, confirmed ADB return + VERSION,
+// or explicit recovery confirmation + VERSION may remove the marker.
 func initRecovery(){
  dir,e:=os.UserConfigDir()
  if e!=nil{recoveryBlocked=true;recoveryReason=e.Error();return}
