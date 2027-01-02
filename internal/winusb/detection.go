@@ -60,14 +60,34 @@ func SelectFEL(inv Inventory,key string)(Device,error){
  return d,nil
 }
 func SupportsMSCExit(hardwareID string)bool{
- return strings.EqualFold(hardwareID,USBTestID+"&REV_0703")||strings.EqualFold(hardwareID,USBTestID+"&REV_0704")
+ return strings.EqualFold(hardwareID,USBTestID+"&REV_0703")||strings.EqualFold(hardwareID,USBTestID+"&REV_0704")||IndependentMSCCookie(hardwareID)
 }
+func IndependentMSCCookie(hardwareID string)bool{return strings.EqualFold(hardwareID,USBTestID+"&REV_0801")}
+func IndependentBulkCookie(hardwareID string)bool{return strings.EqualFold(hardwareID,BulkID+"&REV_0801")}
+func MSCSessionQueryCDB()[6]byte{return [6]byte{0xc1,'C','F','T',0,0}}
+func ParseSessionCookie(response []byte)([8]byte,error){
+ var cookie [8]byte
+ if len(response)!=12||string(response[:4])!="CFT1"{return cookie,fmt.Errorf("invalid USB session response")}
+ copy(cookie[:],response[4:])
+ if cookie==([8]byte{}){return cookie,fmt.Errorf("zero USB session cookie")}
+ return cookie,nil
+}
+func RequireSessionCookie(actual,expected [8]byte)error{
+ if actual==([8]byte{})||(expected!=([8]byte{})&&actual!=expected){return fmt.Errorf("USB session changed; terminal command refused")}
+ return nil
+}
+func MSCExitCookieCDB(cookie [8]byte)([16]byte,error){
+ var c [16]byte
+ if e:=RequireSessionCookie(cookie,[8]byte{});e!=nil{return c,e}
+ c[0]=0xc0;copy(c[1:4],"CFT");copy(c[4:12],cookie[:]);copy(c[12:15],"FEL")
+ return c,nil
+}
+// Legacy 0703/0704 only: their cookie was the random USB serial suffix.
 func MSCExitCDB(instance string)([16]byte,error){
  var c [16]byte
  serial:=USBTestSerial(instance);if serial==""{return c,fmt.Errorf("invalid MSC session serial")}
  b,e:=hex.DecodeString(serial[3:]);if e!=nil||len(b)!=8{return c,fmt.Errorf("invalid MSC cookie")}
- c[0]=0xc0;copy(c[1:4],"CFT");copy(c[4:12],b);copy(c[12:15],"FEL")
- return c,nil
+ var cookie [8]byte;copy(cookie[:],b);return MSCExitCookieCDB(cookie)
 }
 func ejectTarget(inv Inventory,instance string)(Device,error){
  if USBTestSerial(instance)==""||len(inv.USBTest)!=1||len(inv.FEL)!=0||len(inv.Bulk)!=0{return Device{},fmt.Errorf("no unique Cinemood USB disk selected")}

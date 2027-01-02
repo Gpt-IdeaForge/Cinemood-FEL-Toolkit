@@ -13,24 +13,13 @@ static void copy(uint8_t*p,const char*s,unsigned n){while(n--)*p++=(uint8_t)*s++
 static unsigned min(unsigned a,unsigned b){return a<b?a:b;}
 static void fail(bot_t*b,uint8_t key,uint8_t asc){b->status=1;b->key=key;b->asc=asc;}
 void bot_init(bot_t*b){zero((uint8_t*)b,sizeof(*b));b->blocks=CFT_DISK_BLOCKS;}
-/* Session cookie is the full eight-byte random suffix of the USB serial.
- * It selects the current session, not an authentication secret. */
-#ifdef CFT_TERMINAL_MSC
+/* Independent eight-byte cookie selects the current session, not an
+ * authentication secret. The host can query it with C1 CFT. */
 void bot_session(bot_t*b,const volatile char*s){
- for(unsigned i=0;i<8;i++)b->exit_cookie[i]=(uint8_t)s[i];
- b->exit_enabled=1;
+ unsigned nonzero=0;
+ for(unsigned i=0;i<8;i++){b->exit_cookie[i]=(uint8_t)s[i];nonzero|=b->exit_cookie[i];}
+ b->exit_enabled=nonzero!=0;
 }
-#else
-void bot_session(bot_t*b,const volatile char*s){
- if(s[0]!='C'||s[1]!='4'||s[2]!='T')return;
- for(unsigned i=0;i<16;i++){
-  unsigned c=(uint8_t)s[3+i],v;
-  if(c>='0'&&c<='9')v=c-'0';else if(c>='A'&&c<='F')v=c-'A'+10;else return;
-  b->exit_cookie[i/2]=(uint8_t)((i&1)?b->exit_cookie[i/2]|v:v<<4);
- }
- b->exit_enabled=1;
-}
-#endif
 void bot_medium(bot_t*b,const uint8_t*m,uint32_t blocks){b->medium=m;b->writable=0;b->blocks=blocks;b->external=b->unavailable=b->external_rw=0;}
 void bot_medium_external(bot_t*b,uint32_t blocks,unsigned unavailable){bot_medium(b,0,blocks);b->external=1;b->unavailable=unavailable!=0;}
 void bot_medium_external_rw(bot_t*b,uint32_t blocks,unsigned unavailable){bot_medium_external(b,blocks,unavailable);b->external_rw=1;}
@@ -110,7 +99,7 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
    if(c[17]==0){p[1]=0;p[3]=1;p[4]=0;size=5;}
    else {fail(b,5,0x24);break;}
   }else if(c[17]!=0){fail(b,5,0x24);break;}
-  else{p[1]=0x80;p[2]=4;p[3]=2;p[4]=31;copy(p+8,CFT_SCSI_VENDOR,8);copy(p+16,CFT_SCSI_PRODUCT,16);copy(p+32,"0704",4);size=36;}
+  else{p[1]=0x80;p[2]=4;p[3]=2;p[4]=31;copy(p+8,CFT_SCSI_VENDOR,8);copy(p+16,CFT_SCSI_PRODUCT,16);copy(p+32,"0801",4);size=36;}
   size=min(size,alloc);break;
  case 0x03: /* REQUEST SENSE (fixed format) */
   p[0]=0x70;p[2]=b->key;p[7]=10;p[12]=b->asc;size=min(18,c[19]);b->key=b->asc=0;break;
@@ -122,6 +111,12 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
   if(c[19]==2&&b->prevent){fail(b,5,0x53);break;}
   if(!(c[19]&1))b->flush=b->external_rw;
   break;
+ case 0xc1: // Read-only current session identity, independent of USB serial.
+  if(c[14]!=6||b->host!=12||!b->in||!b->exit_enabled||
+     c[16]!='C'||c[17]!='F'||c[18]!='T'||c[19]||c[20]){fail(b,5,0x24);break;}
+  copy(p,"CFT1",4);
+  for(unsigned k=0;k<8;k++)p[4+k]=b->exit_cookie[k];
+  size=12;break;
  case 0xc0:
   // Explicit terminal request, separate from ordinary host safe removal.
   // CDB: C0 C F T <8 byte session cookie> F E L 00.

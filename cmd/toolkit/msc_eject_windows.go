@@ -2,6 +2,7 @@ package main
 
 import (
  "errors"
+ "encoding/hex"
  "fmt"
  "os"
  "runtime"
@@ -51,12 +52,12 @@ func maybeStartMSCEject(){
   mscEjectActive=false;mscEjectNotice=tr("Устройство изменилось до отправки команды.","Device changed before command dispatch.");render();return
  }
  mscEjectStarted=true
- key,port,en:=mscEjectKey,mscEjectPort,english
+ key,port,en,cookie:=mscEjectKey,mscEjectPort,english,usbTestCookie
  go func(){
-  sent,e:=winusb.RequestMSCExit(key,port)
+  sent,e:=winusb.RequestMSCExit(key,port,cookie)
   // Elevate only before a terminal command was attempted, never resend
   // an uncertain command. The helper validates the same identity again.
-  if !sent&&(errors.Is(e,syscall.Errno(5))||errors.Is(e,syscall.Errno(1314))){sent,e=elevatedMSCExit(key,port,en)}
+  if !sent&&(errors.Is(e,syscall.Errno(5))||errors.Is(e,syscall.Errno(1314))){sent,e=elevatedMSCExit(key,port,en,cookie)}
   mscEjectResults<-mscExitResult{sent,e}
  }()
 }
@@ -103,10 +104,10 @@ type shellExecuteInfo struct{
  Hotkey uint32
  Monitor,Process uintptr
 }
-func elevatedMSCExit(key,port string,en bool)(bool,error){
+func elevatedMSCExit(key,port string,en bool,cookie [8]byte)(bool,error){
  exe,e:=os.Executable();if e!=nil{return false,e}
  lang:="ru";if en{lang="en"}
- args:="--msc-exit "+syscall.EscapeArg(key)+" "+syscall.EscapeArg(port)+" "+lang
+ args:="--msc-exit "+syscall.EscapeArg(key)+" "+syscall.EscapeArg(port)+" "+lang+" "+hex.EncodeToString(cookie[:])
  verb,f,a:=w("runas"),w(exe),w(args)
  p:=shellExecuteInfo{Mask:0x140,Show:0,Verb:uintptr(unsafe.Pointer(verb)),File:uintptr(unsafe.Pointer(f)),Parameters:uintptr(unsafe.Pointer(a))}
  p.Size=uint32(unsafe.Sizeof(p))
@@ -127,9 +128,10 @@ func elevatedMSCExit(key,port string,en bool)(bool,error){
  }
 }
 func mscExitHelper(args []string)int{
- if len(args)!=4||args[0]!="--msc-exit"||winusb.USBTestSerial(args[1])==""||args[2]==""||(args[3]!="ru"&&args[3]!="en"){return 3}
+ if len(args)!=5||args[0]!="--msc-exit"||winusb.USBTestSerial(args[1])==""||args[2]==""||(args[3]!="ru"&&args[3]!="en"){return 3}
  english=args[3]=="en"
- sent,e:=winusb.RequestMSCExit(args[1],args[2])
+ var cookie [8]byte;b,e:=hex.DecodeString(args[4]);if e!=nil||len(b)!=8{return 3};copy(cookie[:],b)
+ sent,e:=winusb.RequestMSCExit(args[1],args[2],cookie)
  if e!=nil{
   msgBox.Call(0,uintptr(unsafe.Pointer(w(e.Error()))),uintptr(unsafe.Pointer(w(windowTitle))),0x30)
  }

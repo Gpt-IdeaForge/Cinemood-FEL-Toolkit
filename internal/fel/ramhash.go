@@ -4,17 +4,7 @@ import (
  "crypto/sha256"
  "encoding/binary"
  "fmt"
- "strconv"
 )
-
-// RAMSeed derives the exact nonsecret xorshift32 initial state used by
-// ramdisk.c, independent of the USB transport or random file contents.
-func RAMSeed(serial string)(uint32,error){
- if len(serial)!=19||serial[:3]!="C4T"{return 0,fmt.Errorf("invalid RAM disk serial")}
- raw,e:=strconv.ParseUint(serial[3:],16,64);if e!=nil{return 0,e}
- seed:=uint32(raw)^uint32(raw>>32);if seed==0{seed=0x4973769b}
- return seed,nil
-}
 
 func randomHash(seed uint32,bytes int)(string,uint32){
  h:=sha256.New()
@@ -32,9 +22,9 @@ func randomHash(seed uint32,bytes int)(string,uint32){
 
 // RAMTestHashes predicts both hashes on the PC, independently of DMA/PIO.
 // The second file continues the first file's noncryptographic stream.
-func RAMTestHashes(serial string,mib int)(bench,large string,err error){
+func RAMTestHashes(seed uint32,mib int)(bench,large string,err error){
  if !RAMSizeOK(mib){return "","",fmt.Errorf("invalid RAM disk size")}
- seed,e:=RAMSeed(serial);if e!=nil{return "","",e}
+ if seed==0{return "","",fmt.Errorf("invalid RAM seed")}
  bench,seed=randomHash(seed,32*1024*1024)
  large,_=randomHash(seed,mib*1024*1024/2)
  return bench,large,nil

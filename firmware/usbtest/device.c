@@ -52,7 +52,7 @@ static keyhold_t keyhold;
 static uint32_t old_key_ctrl,old_key_intc;
 static uint8_t keys_enabled;
 enum {WAIT_CBW,DATA_IN,WAIT_CLEAR,CSW,CSW_SENT,RESET_REQUIRED,DMA_IN,DMA_DRAIN,DATA_OUT,DMA_OUT};
-static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,4,7,1,2,3,1};
+static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,1,8,1,2,3,1};
 static const uint8_t qualifier[]={10,6,0,2,0,0,0,64,1,0};
 static const uint8_t cfg[]={9,2,32,0,1,1,0,0x80,250,9,4,0,0,2,8,6,0x50,0,7,5,0x81,2,64,0,0,7,5,0x02,2,64,0,0};
 static void barrier(void){__asm__ volatile("dsb sy":::"memory");}

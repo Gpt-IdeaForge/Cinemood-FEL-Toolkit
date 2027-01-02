@@ -10,10 +10,11 @@ import(
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/sd"
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/usbtest"
 )
-type usbTestEvent struct{sent,retry bool; noCard bool; err error; at time.Time; rtc uint32; rtcKnown bool; dram,benchHash,largeHash,sdInfo string; sdBlocks uint32}
+type usbTestEvent struct{id usbtest.Identity;sent,retry bool; noCard bool; err error; at time.Time; rtc uint32; rtcKnown bool; dram,benchHash,largeHash,sdInfo string; sdBlocks uint32}
 var(
  usbTestActive,usbTestStarted,usbTestSession bool
  usbTestSerial,usbTestKey,usbTestPort,usbTestLastLine,usbTestRendered string
+ usbTestCookie [8]byte
  usbTestGeneration uint64
  usbTestWait time.Time
  usbTestEvents=make(chan usbTestEvent,1)
@@ -32,7 +33,7 @@ var(
 )
 func resetUSBTest(){
  usbTestActive=false;usbTestStarted=false;usbTestSession=false;usbTestSeen=false;usbSessionMiB=0;usbSessionReadOnly=true;usbSessionSD=false;usbSessionBlocks=0
- usbTestSerial="";usbTestKey="";usbTestLastLine="";usbTestRendered="";usbTestLines=nil
+ usbTestSerial="";usbTestCookie=[8]byte{};usbTestKey="";usbTestLastLine="";usbTestRendered="";usbTestLines=nil
  usbTestWait=time.Time{}
  usbTestFailure="";usbTestNoCard=false;usbTestBlocked=false
 }
@@ -78,12 +79,11 @@ func queueUSBTest(){
  prompt:=usbConnectPrompt(mib,ro,useSD)
  ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(prompt))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
  if ans!=6||generation!=g||!canUseFEL()||last.key!=key{return}
- serial,e:=usbtest.Serial();if e!=nil{usbTestLine(e.Error());render();return}
- resetUSBTest();mscEjectNotice="";usbTestSerial=serial;usbTestKey=key;usbTestPort=last.port;usbTestGeneration=g
+ resetUSBTest();mscEjectNotice="";usbTestKey=key;usbTestPort=last.port;usbTestGeneration=g
  usbTestActive=true;usbSessionMiB=mib;usbSessionReadOnly=ro;usbSessionSD=useSD
  access:="RW";if ro{access="RO"}
- if useSD{usbTestLine(fmt.Sprintf("USB 2.0 HS-capable / SD %s / MMC2 IDMA 50 MHz 4-bit, phase 3/3 / read 2 x 1 MiB (adaptive) / %s",access,serial));if !ro{usbTestLine("Write-back: 2 x 4 MiB / USB DMA OUT + MMC2 IDMA / FUA and flush supported")}}else{
- usbTestLine(fmt.Sprintf("USB 2.0 HS-capable / HS double FIFO + DMA IN/OUT (>= 4 KiB; FS/tail PIO) / RAM disk %s / %d x 512 / %s",access,mib*2048,serial))}
+ if useSD{usbTestLine(fmt.Sprintf("USB 2.0 HS-capable / SD %s / MMC2 IDMA 50 MHz 4-bit, phase 3/3 / read 2 x 1 MiB (adaptive)",access));if !ro{usbTestLine("Write-back: 2 x 4 MiB / USB DMA OUT + MMC2 IDMA / FUA and flush supported")}}else{
+ usbTestLine(fmt.Sprintf("USB 2.0 HS-capable / HS double FIFO + DMA IN/OUT (>= 4 KiB; FS/tail PIO) / RAM disk %s / %d x 512",access,mib*2048))}
  usbTestLine(fmt.Sprintf("LED indication: %t",usbLED));render();maybeStartUSBTest()
 }
 func maybeStartUSBTest(){
@@ -92,21 +92,23 @@ func maybeStartUSBTest(){
   usbTestActive=false;usbTestLine("Cancelled: connection changed");render();return
  }
  if e:=beginProtected("MSC preparation");e!=nil{usbTestActive=false;usbTestFailure=e.Error();usbTestLine(e.Error());render();return}
- usbTestStarted=true;key,serial,fill,mib,ro,useSD,led:=usbTestKey,usbTestSerial,usbFill,usbSessionMiB,usbSessionReadOnly,usbSessionSD,usbLED
+ usbTestStarted=true;key,fill,mib,ro,useSD,led:=usbTestKey,usbFill,usbSessionMiB,usbSessionReadOnly,usbSessionSD,usbLED
  go func(){
-  ev:=runUSBTest(key,serial,fill,mib,ro,useSD,led)
+  ev:=runUSBTest(key,fill,mib,ro,useSD,led)
   usbTestEvents<-ev
  }()
 }
-func runUSBTest(key,serial string,fill bool,mib int,ro,useSD,led bool)(out usbTestEvent){
+func runUSBTest(key string,fill bool,mib int,ro,useSD,led bool)(out usbTestEvent){
  defer func(){out.at=time.Now()}()
  out.retry=true
  if useSD{fill=false;mib=128}
- if fill{var e error;out.benchHash,out.largeHash,e=fel.RAMTestHashes(serial,mib);if e!=nil{out.err=e;return}}
  var code []byte;var e error;if useSD{code,e=usbtest.SDPayload()}else{code,e=usbtest.Payload()};if e!=nil{out.err=e;return}
- t,v,retry,e:=openFELSession(key)
+ mode:=usbtest.RAM;if useSD{mode=usbtest.SD}
+ t,v,id,retry,e:=openIdentitySession(key,mode)
  if e!=nil{out.err=e;out.retry=retry;return}
  defer t.Close()
+ out.id=id
+ if fill{out.benchHash,out.largeHash,e=fel.RAMTestHashes(id.Seed,mib);if e!=nil{out.err=e;return}}
  if e=t.SetTimeout(15000);e!=nil{out.err=e;return}
  // Read-only preflight of the vendor RTC FEL marker; restore the MMIO helper
  // before launching the terminal USB program. The native code checks again.
@@ -154,17 +156,18 @@ func runUSBTest(key,serial string,fill bool,mib int,ro,useSD,led bool)(out usbTe
   out.sdBlocks=uint32(report.Capacity/512)
   out.sdInfo+=fmt.Sprintf(" | %.2f GB\r\n50 MHz / 4-bit phase 3/3: PIO/IDMA reference and guards PASS | CRC32 LBA0 %08X | LBA16 %08X | LBA2048 %08X",float64(report.Capacity)/1e9,report.Sectors[0].CRC32,report.Sectors[1].CRC32,report.Sectors[2].CRC32)
   if e=t.SetTimeout(3000);e!=nil{out.err=e;return}
-  out.sent,out.err=fel.LaunchSDMSC(t,v,code,serial,out.sdBlocks,report.RCA&0xffff0000,report.Sectors[0].CRC32,!ro,led)
+  out.sent,out.err=fel.LaunchSDMSC(t,v,code,id,out.sdBlocks,report.RCA&0xffff0000,report.Sectors[0].CRC32,!ro,led)
   return
  }
  if e=t.SetTimeout(3000);e!=nil{out.err=e;return}
- out.sent,out.err=fel.LaunchUSBTest(t,v,code,serial,fill,mib,true,!ro,led)
+ out.sent,out.err=fel.LaunchUSBTest(t,v,code,id,fill,mib,true,!ro,led)
  return
 }
 func handleUSBTest(){
  select{
  case ev:=<-usbTestEvents:
   usbTestActive=false;usbTestStarted=false;usbTestSession=ev.sent
+  if ev.id.Valid(){usbTestLine(identityDescription(ev.id));if ev.sent{usbTestSerial=ev.id.Serial;usbTestCookie=ev.id.Cookie}}
   if ev.rtcKnown{
    if ev.rtc==0||ev.rtc==0x5aa5a55a{usbTestLine(fmt.Sprintf("RTC GP2 0x%08X | Right-key return eligible after MSC starts",ev.rtc))}else{usbTestLine(fmt.Sprintf("RTC GP2 0x%08X | Right-key return disabled: existing boot flag",ev.rtc))}
   }
@@ -240,7 +243,7 @@ func mscReturnToStart(session,seen bool,state connectionState)bool{
 func updateMSCPage(r result){
  if r.state==stateReady&&!recoveryBlocked{
   if usbTestBlocked{usbTestBlocked=false;usbTestFailure="";usbTestNoCard=false}
-  if usbTestSession{usbTestSession=false;usbTestSeen=false;usbTestSerial="";usbReadOnly=true;if page==5{page=1}}
+  if usbTestSession{usbTestSession=false;usbTestSeen=false;usbTestSerial="";usbTestCookie=[8]byte{};usbReadOnly=true;if page==5{page=1}}
   return
  }
  if !usbTestSession||mscEjectWaiting{return}

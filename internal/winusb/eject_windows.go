@@ -108,18 +108,22 @@ type scsiPass struct{
  SenseOffset uint32
  CDB [16]byte
 }
-type scsiPacket struct{ Pass scsiPass; Sense [32]byte }
-func scsiCommand(h syscall.Handle,cdb []byte)error{
- if len(cdb)>16||len(cdb)==0{return fmt.Errorf("invalid CDB length")}
+type scsiPacket struct{ Pass scsiPass; Sense [32]byte; Data [16]byte }
+func scsiCommand(h syscall.Handle,cdb []byte)error{return scsiTransfer(h,cdb,nil)}
+func scsiTransfer(h syscall.Handle,cdb,data []byte)error{
+ if len(data)>16||len(cdb)>16||len(cdb)==0{return fmt.Errorf("invalid CDB length")}
  var p scsiPacket
  if unsafe.Sizeof(p.Pass)!=56{return fmt.Errorf("unexpected SCSI_PASS_THROUGH layout")}
  p.Pass.Length=uint16(unsafe.Sizeof(p.Pass));p.Pass.CDBLength=uint8(len(cdb));p.Pass.SenseLength=32;p.Pass.DataIn=2
  p.Pass.Timeout=45;p.Pass.SenseOffset=uint32(unsafe.Offsetof(p.Sense));copy(p.Pass.CDB[:],cdb)
+ if len(data)>0{p.Pass.DataIn=1;p.Pass.TransferLength=uint32(len(data));p.Pass.DataOffset=unsafe.Offsetof(p.Data)}
  raw:=unsafe.Slice((*byte)(unsafe.Pointer(&p)),int(unsafe.Sizeof(p)))
+ if len(data)==0{raw=raw[:int(unsafe.Offsetof(p.Data))]}
  n,e:=ioctl(h,ioSCSI,raw,raw)
  if e!=nil{return fmt.Errorf("SCSI %02X: %w",cdb[0],e)}
  if n<uint32(unsafe.Sizeof(p.Pass)){return fmt.Errorf("SCSI %02X short response",cdb[0])}
  if p.Pass.Status!=0{return fmt.Errorf("SCSI %02X status %02X, sense % X",cdb[0],p.Pass.Status,p.Sense[:18])}
+ if len(data)>0{if p.Pass.TransferLength!=uint32(len(data))||uintptr(n)<unsafe.Offsetof(p.Data)+uintptr(len(data)){return fmt.Errorf("short SCSI session response")};copy(data,p.Data[:len(data)])}
  return nil
 }
 // A hardware write-protect result is the only reason to omit flushes.
@@ -134,9 +138,8 @@ func mediaReadOnly(e error)(bool,error){
 // If a raw writer is still open, exclusive disk open must fail. No fallback
 // to force, arbitrary volume dismount, or automatic retry after dispatch.
 // sent=true means the terminal CDB was attempted; only FEL VERSION confirms.
-func RequestMSCExit(instance,location string)(sent bool,err error){
+func RequestMSCExit(instance,location string,expected [8]byte)(sent bool,err error){
  d,e:=currentExitTarget(instance,location);if e!=nil{return false,e}
- cdb,e:=MSCExitCDB(d.Instance);if e!=nil{return false,e}
  path:=d.DiskPaths[0]
  h,e:=diskOpen(path,0,3);if e!=nil{return false,e}
  number,e:=diskNumber(h);syscall.CloseHandle(h);if e!=nil{return false,fmt.Errorf("disk number: %w",e)}
@@ -158,6 +161,22 @@ func RequestMSCExit(instance,location string)(sent bool,err error){
  n,e:=diskNumber(disk);if e!=nil||n!=number{return false,fmt.Errorf("disk number changed: %v",e)}
  again,e:=currentExitTarget(instance,location);if e!=nil||!strings.EqualFold(again.DiskPaths[0],path){return false,fmt.Errorf("disk attachment changed: %v",e)}
  after,e:=volumeNames();if e!=nil||strings.Join(before,"|")!=strings.Join(after,"|"){return false,fmt.Errorf("volume topology changed: %v",e)}
+ // Query the live cookie on the exclusive disk handle before dismount or
+ // terminal dispatch. A retained launch cookie must match the current session.
+ if !strings.EqualFold(again.HardwareID,d.HardwareID){return false,fmt.Errorf("MSC protocol revision changed")}
+ var cdb [16]byte
+ if IndependentMSCCookie(d.HardwareID){
+  query:=MSCSessionQueryCDB();var response [12]byte
+  if e=scsiTransfer(disk,query[:],response[:]);e!=nil{return false,e}
+  cookie,x:=ParseSessionCookie(response[:]);if x!=nil{return false,x}
+  if x=RequireSessionCookie(cookie,expected);x!=nil{return false,x}
+  cdb,e=MSCExitCookieCDB(cookie)
+ }else{
+  if expected!=([8]byte{}){return false,fmt.Errorf("MSC session protocol changed")}
+  cdb,e=MSCExitCDB(d.Instance)
+ }
+ if e!=nil{return false,e}
+
  // The exclusive handle and verified attachment determine write protection,
  // not GUI options (which may belong to a previous session).
  _,e=ioctl(disk,ioDiskIsWritable,nil,nil)
@@ -170,6 +189,6 @@ func RequestMSCExit(instance,location string)(sent bool,err error){
  // medium removal only after the OS locks; standard STOP never resets it.
  if !readOnly{if e=scsiCommand(disk,[]byte{0x35,0,0,0,0,0,0,0,0,0});e!=nil{return false,e}}
  if e=scsiCommand(disk,[]byte{0x1e,0,0,0,0,0});e!=nil{return false,e}
- again,e=currentExitTarget(instance,location);if e!=nil||!strings.EqualFold(again.DiskPaths[0],path){return false,fmt.Errorf("disk attachment changed before exit: %v",e)}
+ again,e=currentExitTarget(instance,location);if e!=nil||!strings.EqualFold(again.DiskPaths[0],path)||!strings.EqualFold(again.HardwareID,d.HardwareID){return false,fmt.Errorf("disk attachment changed before exit: %v",e)}
  return true,scsiCommand(disk,cdb[:])
 }

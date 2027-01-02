@@ -89,7 +89,8 @@ type scanGate struct{
  approvedKey string
  adbRecovery adbRecoveryPermit
 }
-// The matching serial identifies our firmware instance. Location matching
+// The matching serial identifies the board/mode (or fallback session).
+// Terminal operations separately validate the live cookie. Location matching
 // additionally ties the observed FEL to the USB attachment when available.
 // A missing/conflicting location is not proof of the same returned board.
 func (g scanGate) gadget(r result)result{

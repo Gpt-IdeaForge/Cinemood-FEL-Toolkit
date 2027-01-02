@@ -176,7 +176,7 @@ static unsigned vbus_lost(void){
  started=now;pending=1;return 0;
 }
 /* Private test VID/PID 1209:0002, never use in distributed hardware. */
-static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,2,0,5,5,1,2,3,1};
+static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,2,0,1,8,1,2,3,1};
 static const uint8_t qualifier[]={10,6,0,2,0,0,0,64,1,0};
 static const uint8_t cfg[]={9,2,32,0,1,1,0,0x80,250,9,4,0,0,2,0xff,0x51,0x01,0,7,5,0x81,2,64,0,0,7,5,0x02,2,64,0,0};
 static void endpoints(void){

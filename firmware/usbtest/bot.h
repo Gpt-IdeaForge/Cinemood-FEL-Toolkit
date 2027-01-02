@@ -22,7 +22,7 @@ typedef struct {
  uint8_t in, status, stall_in, stall_out, reset_after, read_blocks, write_blocks, eject, external, unavailable, external_rw, fua, flush;
 } bot_t;
 void bot_init(bot_t *b);
-void bot_session(bot_t *b,const volatile char *serial);
+void bot_session(bot_t *b,const volatile char *cookie);
 void bot_medium(bot_t *b,const uint8_t *medium,uint32_t blocks);
 void bot_medium_external(bot_t *b,uint32_t blocks,unsigned unavailable);
 void bot_read_failed(bot_t *b,uint32_t sent);

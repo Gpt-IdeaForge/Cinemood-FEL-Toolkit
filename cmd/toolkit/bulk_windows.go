@@ -11,11 +11,12 @@ import(
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/usbtest"
  "github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/internal/winusb"
 )
-type bulkEvent struct{line string;done,sent,retry bool;err error}
+type bulkEvent struct{id usbtest.Identity;line string;done,sent,retry bool;err error}
 var(
  bulkActive,bulkStarted,bulkExitPending bool
  bulkExitDeadline time.Time
  bulkAction,bulkKey,bulkPort,bulkSerial,bulkRendered string
+ bulkCookie [8]byte
  bulkGeneration uint64
  bulkLines []string
  bulkEvents=make(chan bulkEvent,64)
@@ -26,7 +27,7 @@ func bulkConnection(inv winusb.Inventory)result{
  if len(inv.Bulk)>1||len(inv.FEL)>0||winusb.ConflictingMSC(inv){return result{state:"multiple",detail:"FEL / MSC / Bulk: multiple devices"}}
  d:=inv.Bulk[0];if winusb.BulkSerial(d.Instance)==""{return result{}}
  state:=stateBulkReady;if d.Problem!=0||!d.StatusKnown||!d.Started||!strings.EqualFold(d.Service,"WinUSB"){state=stateBulkDriver}
- return result{state:state,key:d.Instance,port:d.Location,driver:d.Service,problem:d.Problem,detail:deviceDetail([]winusb.Device{d})}
+ return result{state:state,key:d.Instance,port:d.Location,hardware:d.HardwareID,driver:d.Service,problem:d.Problem,detail:deviceDetail([]winusb.Device{d})}
 }
 func bulkView(r result)connectionView{
  v:=connectionView{detail:r.detail,heading:"USB Bulk Benchmark"}
@@ -83,8 +84,8 @@ func queueBulk(exit bool){
  if kind=="launch"{
   ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(tr("Загрузить временный USB Bulk Benchmark для CINEMOOD IVI A33 с 1 ГиБ DDR3L? SD-карта не используется. FEL временно исчезнет.","Load temporary USB Bulk Benchmark for CINEMOOD IVI A33 with 1 GiB DDR3L? SD is not used. FEL will temporarily disappear.")))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
   if ans!=6||generation!=g||!canUseFEL()||last.key!=key{return}
-  serial,e:=usbtest.Serial();if e!=nil{bulkLine(e.Error());render();return};bulkSerial=serial
-  bulkLine(fmt.Sprintf("USB Bulk | HS double FIFO requested | %s",serial))
+  bulkSerial="";bulkCookie=[8]byte{}
+  bulkLine("USB Bulk | HS double FIFO requested")
  }
  bulkAction=kind;bulkKey=key;bulkPort=last.port;bulkGeneration=g;bulkActive=true;bulkStarted=false;render();maybeStartBulk()
 }
@@ -97,38 +98,48 @@ func maybeStartBulk(){
   if !felAvailable(){bulkActive=false;render();return}
   if e:=beginProtected("Bulk preparation");e!=nil{bulkActive=false;bulkLine(e.Error());render();return}
  }
- bulkStarted=true;kind,key,port,serial:=bulkAction,bulkKey,bulkPort,bulkSerial
+ bulkStarted=true;kind,key,port,cookie:=bulkAction,bulkKey,bulkPort,bulkCookie
  go func(){
   var sent,retry bool;var e error
-  if kind=="launch"{sent,retry,e=launchBulk(key,serial)}else{sent,e=runBulk(key,port,kind=="exit")}
-  bulkEvents<-bulkEvent{done:true,sent:sent,retry:retry,err:e}
+  var id usbtest.Identity
+  if kind=="launch"{sent,retry,id,e=launchBulk(key)}else{sent,e=runBulk(key,port,cookie,kind=="exit")}
+  bulkEvents<-bulkEvent{done:true,sent:sent,retry:retry,id:id,err:e}
  }()
 }
 func bulkReport(s string){bulkEvents<-bulkEvent{line:s}}
-func launchBulk(key,serial string)(sent,retry bool,err error){
- code,e:=usbtest.BulkPayload();if e!=nil{return false,true,e}
- t,v,retry,e:=openFELSession(key)
- if e!=nil{return false,retry,e}
+func launchBulk(key string)(sent,retry bool,id usbtest.Identity,err error){
+ code,e:=usbtest.BulkPayload();if e!=nil{return false,true,id,e}
+ t,v,id,retry,e:=openIdentitySession(key,usbtest.Bulk)
+ if e!=nil{return false,retry,id,e}
  defer t.Close()
- if e=t.SetTimeout(15000);e!=nil{return false,true,e}
- m,e:=fel.NewMMIO(t,v);if e!=nil{return false,false,e}
+ bulkReport(identityDescription(id))
+ if e=t.SetTimeout(15000);e!=nil{return false,true,id,e}
+ m,e:=fel.NewMMIO(t,v);if e!=nil{return false,false,id,e}
  flag,e:=m.Read32(0x01f00108)
  if e==nil&&flag!=0&&flag!=0x5aa5a55a{e=fmt.Errorf("RTC boot request already present")}
  if e==nil{p,err:=power.Open(m);e=err;if e==nil{e=p.CheckDRAMRail()}}
  closeErr:=m.Close()
- if closeErr!=nil{return false,false,fmt.Errorf("FEL restore: %w (previous: %v)",closeErr,e)}
- if e!=nil{return false,true,e}
- init,e:=usbtest.DRAMInit();if e!=nil{return false,true,e}
- profile,e:=fel.PrepareDRAM(t,v,init,128);if profile!=""{bulkReport(profile)};if e!=nil{return false,false,e}
- if e=t.SetTimeout(3000);e!=nil{return false,false,e}
- sent,e=fel.LaunchUSBTest(t,v,code,serial,true,128,true,false,false)
- return sent,false,e
+ if closeErr!=nil{return false,false,id,fmt.Errorf("FEL restore: %w (previous: %v)",closeErr,e)}
+ if e!=nil{return false,true,id,e}
+ init,e:=usbtest.DRAMInit();if e!=nil{return false,true,id,e}
+ profile,e:=fel.PrepareDRAM(t,v,init,128);if profile!=""{bulkReport(profile)};if e!=nil{return false,false,id,e}
+ if e=t.SetTimeout(3000);e!=nil{return false,false,id,e}
+ sent,e=fel.LaunchUSBTest(t,v,code,id,true,128,true,false,false)
+ return sent,false,id,e
 }
-func runBulk(key,port string,exit bool)(bool,error){
+func runBulk(key,port string,expected [8]byte,exit bool)(bool,error){
  inv,e:=winusb.Scan();if e!=nil{return false,e}
  if len(inv.Bulk)!=1||inv.Bulk[0].Instance!=key||!strings.EqualFold(inv.Bulk[0].Location,port)||len(inv.FEL)!=0||winusb.ConflictingMSC(inv){return false,fmt.Errorf("USB Bulk connection changed")}
  t,e:=winusb.OpenBulk(inv.Bulk[0]);if e!=nil{return false,e};defer t.Close()
  if e=t.SetTimeout(12000);e!=nil{return false,e}
+ // Query the live session over the same WinUSB handle used for the operation.
+ if winusb.IndependentBulkCookie(inv.Bulk[0].HardwareID){
+  var response [12]byte
+  if e=t.BulkControl(0xc0,0xb3,0,0,response[:]);e!=nil{return false,e}
+  cookie,x:=winusb.ParseSessionCookie(response[:]);if x!=nil{return false,x}
+  if x=winusb.RequireSessionCookie(cookie,expected);x!=nil{return false,x}
+ }else if expected!=([8]byte{}){return false,fmt.Errorf("Bulk session protocol changed")}
+
  s,e:=usbbulk.ReadStatus(t);if e!=nil{return false,e}
  if exit{return true,t.BulkControl(0x40,0xb2,0,0,nil)}
  if (s.State!=0&&s.State!=4)||s.Error!=0{return false,fmt.Errorf("native status %+v; return to FEL before retry",s)}
@@ -151,6 +162,7 @@ func runBulk(key,port string,exit bool)(bool,error){
  return false,nil
 }
 func observeBulkExit(r result){
+ if r.state==stateReady{bulkCookie=[8]byte{};bulkSerial=""}
  if bulkExitPending&&r.state==stateReady&&usbFlow.matchesFEL(r.key,r.port){
   bulkExitPending=false;bulkLine("FEL return verified")
  }
@@ -167,6 +179,7 @@ func handleBulk(){
     if ev.err!=nil{bulkLine("ERROR: "+ev.err.Error())}else if bulkAction=="bench"{bulkLine("PASS: verified data and native counters")}else if bulkAction=="exit"&&ev.sent{bulkLine("FEL return requested; awaiting verified connection")}
     if bulkAction=="launch"{
      if ev.sent{
+      bulkSerial=ev.id.Serial;bulkCookie=ev.id.Cookie
       bulkLine("EXECUTE sent; waiting for USB enumeration")
       beginHandoff(gadgetBulk,bulkKey,bulkPort,bulkSerial)
       last=result{state:stateBulkWait};usbTestWait=time.Now().Add(2*time.Second)

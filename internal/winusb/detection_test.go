@@ -74,3 +74,15 @@ func TestMSCExitCDB(t *testing.T){
  if _,e=MSCExitCDB("USB\\VID_1209&PID_0002\\C4T0123456789ABCDEF");e==nil{t.Fatal("Bulk exit CDB")}
  if !SupportsMSCExit("USB\\VID_1209&PID_0001&REV_0703")||!SupportsMSCExit("USB\\VID_1209&PID_0001&REV_0704")||SupportsMSCExit("USB\\VID_1209&PID_0001&REV_0505"){t.Fatal("protocol revision mismatch")}
 }
+
+func TestIndependentSessionCookie(t *testing.T){
+ if !SupportsMSCExit(USBTestID+"&REV_0801")||!IndependentMSCCookie(USBTestID+"&REV_0801")||IndependentMSCCookie(USBTestID+"&REV_0704"){t.Fatal("revision separation")}
+ q:=MSCSessionQueryCDB();if q!=([6]byte{0xc1,'C','F','T',0,0}){t.Fatal("query encoding")}
+ cookie,e:=ParseSessionCookie([]byte{'C','F','T','1',9,8,7,6,5,4,3,2});if e!=nil{t.Fatal(e)}
+ if e=RequireSessionCookie(cookie,[8]byte{});e!=nil{t.Fatal("restart cannot query live cookie")}
+ stale:=cookie;stale[0]^=1
+ if RequireSessionCookie(cookie,stale)==nil{t.Fatal("stale cookie accepted")}
+ if RequireSessionCookie(cookie,cookie)!=nil{t.Fatal("matching cookie rejected")}
+ c,e:=MSCExitCookieCDB(cookie);if e!=nil||c!=([16]byte{0xc0,'C','F','T',9,8,7,6,5,4,3,2,'F','E','L',0}){t.Fatal("terminal cookie wrong")}
+ for _,bad:=range [][]byte{nil,[]byte("CFT10000000"),make([]byte,12),[]byte{'C','F','T','1',0,0,0,0,0,0,0,0}}{if _,e=ParseSessionCookie(bad);e==nil{t.Fatal("bad response accepted")}}
+}
