@@ -133,6 +133,19 @@ func enabled(name string,b bool){n:=uintptr(0);if b{n=1};enable.Call(controls[na
 func makeFont(size,weight int,underline uintptr)uintptr{
  h,_,_:=createFont.Call(uintptr(-px(size)),0,0,0,uintptr(weight),0,underline,0,1,0,0,5,0,uintptr(unsafe.Pointer(w("Segoe UI"))));return h
 }
+type ledLegendEntry struct{ru,en string; color uintptr; glyph string}
+var ledLegend=[]ledLegendEntry{
+ {"Синий — SD-карта","Blue — SD card",rgb(37,99,235),"●"},
+ {"Белый — RAM-диск","White — RAM disk",rgb(80,80,80),"○"},
+ {"Красный — запись и сброс кэша","Red — writing and flushing",rgb(220,38,38),"●"},
+ {"Зелёный — чтение","Green — reading",rgb(22,144,65),"●"},
+ {"Пурпурный — кабель отключён","Purple — cable disconnected",rgb(170,38,190),"●"},
+ {"Жёлтый — критическая ошибка","Yellow — critical error",rgb(190,144,0),"●"},
+}
+func ledLegendName(i int,dot bool)string{
+ if dot{return fmt.Sprintf("leddot%d",i)}
+ return fmt.Sprintf("ledlabel%d",i)
+}
 func initUI(){
  // Create controls without hard-coded coordinates. layoutUI assigns their
  // final positions from the actual client area and the current dialog font.
@@ -155,6 +168,10 @@ func initUI(){
  button("bulk",idBulk,0,0,1,1)
  button("ledinfo",idLEDInfo,0,0,1,1)
  add("ledenable","BUTTON",0x00010003,idLEDEnable,0,0,1,1,font)
+ for i:=range ledLegend{
+  label(ledLegendName(i,true),0,0,1,1,statusFont)
+  label(ledLegendName(i,false),0,0,1,1,font)
+ }
  button("runbulk",idRunBulk,0,0,1,1)
  button("bulkexit",idBulkExit,0,0,1,1)
  add("bulklog","EDIT",0x00a10844,0,0,0,1,1,font)
@@ -321,6 +338,14 @@ func viewFor(r result) connectionView {
  }
  return v
 }
+func recoveryDiscoveryView(v connectionView,r result,blocked bool,reason string)connectionView{
+ if !blocked||(!strings.HasPrefix(string(r.state),"adb")&&r.state!="none"&&r.state!="unknown"){return v}
+ v.adbEnabled=false
+ v.heading=tr("Требуется холодный перезапуск","Cold restart required")
+ if reason!=""{v.detail+="\r\n"+tr("Незавершённая операция: ","Unconfirmed operation: ")+reason}
+ v.body=tr("Обнаружение USB и ADB остаётся доступным. Команды заблокированы до подтверждения холодного перезапуска. Завершите операции, полностью выключите кубик, войдите в FEL кнопками и подтвердите перезапуск в Toolkit.","USB and ADB discovery remain available. Commands are blocked until a cold restart is confirmed. Finish operations, fully power off the projector, use the buttons to enter FEL, then confirm the restart in Toolkit.")
+ return v
+}
 func render(){
  text("lang","En / Ru")
  text("next",tr("Далее  ›","Next  ›"))
@@ -334,7 +359,12 @@ func render(){
  if page==2&&!ready&&!dirty&&!operationActive(){page=1}
  visible("back",page>1);visible("next",page==1)
  visible("ledinfo",page==2);enabled("ledinfo",!operationActive());text("ledinfo",tr("Индикация LED","LED indicators"))
- visible("ledenable",page==7);enabled("ledenable",!operationActive());text("ledenable",tr("Светодиодная индикация (при следующем подключении MSC)","LED indication (next MSC connection)"));send.Call(controls["ledenable"],0xf1,boolCheck(usbLED),0)
+ visible("ledenable",page==7);enabled("ledenable",!operationActive());text("ledenable",tr("Светодиодная индикация (при следующем подключении USB-диска)","LED indication (next USB disk connection)"));send.Call(controls["ledenable"],0xf1,boolCheck(usbLED),0)
+ for i,e:=range ledLegend{
+  dot,name:=ledLegendName(i,true),ledLegendName(i,false)
+  visible(dot,page==7);visible(name,page==7)
+  if page==7{text(dot,e.glyph);text(name,tr(e.ru,e.en))}
+ }
  enabled("back",!operationActive()&&!mscEjectWaiting)
  for _,name:=range []string{"poweroff","restart","sd","usbtest"}{visible(name,page==2)}
  visible("monitor",page==2||page==3);visible("runsd",page==4)
@@ -375,10 +405,11 @@ func render(){
    v.heading="USB Bulk Benchmark";v.body=bulkBody()
   case 7:
    v.heading=tr("Индикация LED","LED indicators")
-   v.body=tr("Синий — SD-карта, белый — RAM-диск.\r\nМигающий красный — запись и сброс кэша.\r\nМигающий зелёный — чтение.\r\nПурпурный — USB-кабель отключён, MSC сохраняется.\r\nЖёлтый — критическая ошибка. Выключен — FEL.\r\nПри снятой галочке индикатор не используется.","Blue — SD card; white — RAM disk.\r\nBlinking red — writing and flushing.\r\nBlinking green — reading.\r\nPurple — USB cable disconnected, MSC retained.\r\nYellow — critical error. Off — FEL.\r\nWhen unchecked, the indicator is not used.")
+   v.body=tr("Красный и зелёный горят во время операции и могут естественно мерцать. При отключении кабеля режим USB-диска сохраняется, пока есть питание. В FEL или при снятой галочке индикатор выключен.","Red and green remain on during activity and may naturally flicker. Unplugging retains USB disk mode while powered. The indicator is off in FEL or when unchecked.")
   }
   if (page!=6||r.state!="bulk_driver")&&v.linkURL!="confirm-recovery"{v.linkText="";v.linkURL=""};v.adbAction=false
  }
+ if page==1{v=recoveryDiscoveryView(v,r,recoveryBlocked,recoveryReason)}
  if page==1&&v.linkURL==""&&len(usbTestLines)>0&&!operationActive()&&!mscEjectWaiting{
   v.linkText=tr("Последний журнал Mass Storage","Last Mass Storage log");v.linkURL="show-msc-log"
  }
@@ -468,6 +499,14 @@ func mscConnection(inv winusb.Inventory)result{
  if winusb.ConfirmedEjectedMSC(d){state=stateMSCEjected}else if !d.StatusKnown||d.Problem!=0||!d.Started||!strings.EqualFold(d.Service,"USBSTOR"){state=stateMSCWait}else if !d.DiskPresent{state=stateMSCParent}
  return result{state:state,key:d.Instance,port:d.Location,hardware:d.HardwareID,detail:deviceDetail([]winusb.Device{d}),driver:d.Service,problem:d.Problem}
 }
+// Recovery protects FEL transactions; it must not conceal devices that can
+// be discovered without touching the target or sending a reboot command.
+func nonFELConnection(gate scanGate,inv winusb.Inventory,server []adbserver.Device)result{
+ if r:=adbConnection(inv.ADB,server);r.state!=""{return r}
+ if gate.flow.active(){return result{state:gate.flow.waiting(time.Now())}}
+ if len(inv.Unknown)>0{return result{state:"unknown",detail:deviceDetail(inv.Unknown)}}
+ return result{state:"none"}
+}
 func scan(gate scanGate)result{
  inv,e:=winusb.Scan()
  if e!=nil{return result{state:"scanerror",detail:e.Error()}}
@@ -475,12 +514,10 @@ func scan(gate scanGate)result{
  if r:=mscConnection(inv);r.state!=""{return gate.gadget(r)}
  if len(inv.FEL)>1{return result{state:"multiple"}}
  if len(inv.FEL)==0{
-  if gate.flow.active(){return result{state:gate.flow.waiting(time.Now())}}
-  if gate.blocked{return result{state:"none"}}
+  if gate.flow.active()&&!gate.blocked{return result{state:gate.flow.waiting(time.Now())}}
+  // A persistent recovery marker blocks commands, not read-only discovery.
   server,_:=adbserver.List()
-  if r:=adbConnection(inv.ADB,server);r.state!=""{return r}
-  if len(inv.Unknown)>0{return result{state:"unknown",detail:deviceDetail(inv.Unknown)}}
-  return result{state:"none"}
+  return nonFELConnection(gate,inv,server)
  }
  d:=inv.FEL[0]
  key:=felKey(d)
@@ -734,6 +771,7 @@ func wndProc(h uintptr,m uint32,wp,lp uintptr)uintptr{
    if last.state=="ready"&&!dirty{color=rgb(0,119,89)}else if last.state=="error"||last.state=="openerror"||last.state=="driver"||last.state=="unsupported"||last.state=="unknown"||last.state=="adb_driver"||last.state=="adb_auth"||last.state=="adb_offline"||last.state=="adb_multiple"{color=rgb(161,82,0)}else{color=rgb(37,95,148)}
   }
   if lp==controls["version"]{color=rgb(88,105,120)}
+  if page==7{for i,e:=range ledLegend{if lp==controls[ledLegendName(i,true)]{color=e.color;break}}}
   setTextColor.Call(wp,color)
   return whiteBrush
  }

@@ -7,19 +7,12 @@
 #define LED_MUX_MASK 0x07770000u
 #define LED_OUTPUTS 0x01110000u
 enum {LED_RED=0x10,LED_GREEN=0x20,LED_BLUE=0x40,LED_WHITE=0x70,LED_PURPLE=0x50,LED_YELLOW=0x30};
-#define LED_INTERVAL 6000000u /* 250 ms, 24 MHz counter */
-typedef struct {uint32_t at;uint8_t activity,phase;} led_state;
 static inline uint32_t led_data(uint32_t old,unsigned color){return (old&~LED_MASK)|(LED_MASK&~color);}
-static inline unsigned led_color(led_state *s,uint32_t now,unsigned base,unsigned detached,unsigned writing,unsigned failed){
- unsigned normal=detached?LED_PURPLE:base;
- if((uint32_t)(now-s->at)>=LED_INTERVAL){
-  s->at=now;
-  if(failed)return LED_YELLOW;
-  if(writing)s->activity|=LED_RED;
-  s->phase^=1u;
-  if(s->phase&&s->activity){unsigned c=s->activity&LED_RED?LED_RED:LED_GREEN;s->activity=0;return c;}
-  return normal;
- }
- return 0x100u; /* no scheduled update */
+static inline unsigned led_color(unsigned base,unsigned detached,unsigned writing,unsigned reading,unsigned failed){
+ if(failed)return LED_YELLOW;
+ if(writing)return LED_RED;
+ if(detached)return LED_PURPLE;
+ if(reading)return LED_GREEN;
+ return base;
 }
 #endif

@@ -11,28 +11,28 @@ static void reserve(sd_write_queue*q,uint32_t lba,uint32_t bytes,uint32_t expect
 }
 int main(void){
  sd_write_queue q={0};uint32_t a=0;
- /* Sixteen Windows 64 KiB WRITEs coalesce into one 1 MiB CMD25. */
- for(unsigned i=0;i<16;i++){
+ /* Windows 64 KiB WRITEs coalesce into one full 4 MiB CMD25. */
+ for(unsigned i=0;i<SD_WRITE_BYTES/65536;i++){
   reserve(&q,1000+i*128,65536,65536,0,i*65536);
   assert(!sd_write_ready(&q));
   sd_write_commit(&q);
  }
  assert(q.count==1&&sd_write_ready(&q)&&q.b[0].lba==1000&&q.b[0].bytes==SD_WRITE_BYTES);
  /* Active SD bank must remain immutable while USB receives the other bank. */
- reserve(&q,3048,131072,131072,1,0);
+ reserve(&q,(1000+SD_WRITE_BYTES/512),131072,131072,1,0);
  assert(sd_write_ready(&q)&&q.b[0].bytes==SD_WRITE_BYTES);
  sd_write_seal(&q);assert(!q.b[1].sealed); // cannot seal a live reservation
  sd_write_commit(&q);
- for(unsigned i=1;i<8;i++){reserve(&q,3048+i*256,131072,131072,1,i*131072);sd_write_commit(&q);}
+ for(unsigned i=1;i<SD_WRITE_BYTES/131072;i++){reserve(&q,(1000+SD_WRITE_BYTES/512)+i*256,131072,131072,1,i*131072);sd_write_commit(&q);}
  assert(q.count==2&&q.b[1].sealed);
- assert(!sd_write_reserve(&q,5096,512,&a)); // backpressure, not overwrite
+ assert(!sd_write_reserve(&q,(1000+2*SD_WRITE_BYTES/512),512,&a)); // backpressure, not overwrite
  sd_write_pop(&q); // only after CMD13 ready
- reserve(&q,5096,512,512,0,0);
+ reserve(&q,(1000+2*SD_WRITE_BYTES/512),512,512,0,0);
  sd_write_pop(&q); // other bank can finish while USB has a live reservation
  assert(q.count==1&&q.head==0&&!sd_write_ready(&q));
  sd_write_commit(&q);
  assert(!sd_write_ready(&q));
- sd_write_seal(&q);assert(sd_write_ready(&q)&&q.b[0].lba==5096&&q.b[0].bytes==512);
+ sd_write_seal(&q);assert(sd_write_ready(&q)&&q.b[0].lba==(1000+2*SD_WRITE_BYTES/512)&&q.b[0].bytes==512);
  sd_write_pop(&q);assert(!q.count);
  /* Noncontiguous data retains order, even when overwriting earlier LBA. */
  reserve(&q,80,512,512,1,0);sd_write_commit(&q);

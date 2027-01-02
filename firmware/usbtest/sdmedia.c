@@ -20,12 +20,13 @@ extern struct sd_desc sd_test_desc[SD_DESC_MAX];
 #endif
 #define R1ERR 0xfdffe008u
 #define SECOND 24000000u
+#define SD_WRITE_TIMEOUT (30u*SECOND)
 static sd_slot slot[2];
 static sd_write_queue queue;
 static uint32_t dirty_at;
 enum {READ_ACTIVE=1,WRITE_ACTIVE,WRITE_BUSY,WRITE_STATUS};
 static uint32_t capacity,rca,started;
-static unsigned count; // descriptor count can reach 256
+static unsigned count; // up to 128 descriptors for a 4 MiB write
 static uint8_t active,bank,last_used,fault,fatal,write_uncertain,allow_write;
 static inline void sync(void){
 #ifdef CFT_SD_TEST
@@ -59,7 +60,7 @@ static int ready(uint32_t timeout){
  return 0;
 }
 static int arm(uint32_t lba,uint32_t bytes,uint32_t buffer,unsigned write){
- if(active||fault||!sd_range(lba,bytes,capacity-1)||!stop()){failed();return 0;}
+ if(active||fault||(!write&&bytes>SD_MSC_WINDOW)||!sd_range(lba,bytes,capacity-1)||!stop()){failed();return 0;}
  count=sd_descriptors(DESC,buffer,bytes);if(!count){failed();return 0;}
  sync();R(0x40)=0x20070008u;R(0x08)=0xffffffffu;R(0x10)=512;R(0x14)=bytes;
  R(GCTRL)=(R(GCTRL)&~0x80000000u)|0x24u;sync();if(!waitclear(GCTRL,4u)){failed();return 0;}
@@ -71,8 +72,8 @@ static int arm(uint32_t lba,uint32_t bytes,uint32_t buffer,unsigned write){
  R(ARG)=lba;R(CMD)=write?(bytes==512?0x80002758u:0x80003759u):0x80003352u;sync(); // CMD24, CMD25/auto CMD12, CMD18/auto CMD12
  return 1;
 }
-static void begin(unsigned i,uint32_t lba){
- uint32_t blocks=sd_window_blocks(capacity,lba);
+static void begin(unsigned i,uint32_t lba,uint32_t requested){
+ uint32_t blocks=sd_window_blocks(capacity,lba,requested);
  if(i>1){failed();return;}
  slot[i].ready=0;slot[i].lba=lba;slot[i].blocks=blocks;
  if(arm(lba,blocks*512u,sd_slot_addr(i),0)){bank=i;active=READ_ACTIVE;}
@@ -84,14 +85,14 @@ void sdmedia_poll(void){
  if(active==READ_ACTIVE||active==WRITE_ACTIVE){
   unsigned write=active==WRITE_ACTIVE;
   uint32_t irq=R(RINT),ids=R(IDST);
-  if((irq&SD_RINT_ERR)||(ids&SD_IDST_ERR)||now-started>(write?5:2)*SECOND){failed();return;}
+  if((irq&SD_RINT_ERR)||(ids&SD_IDST_ERR)||now-started>(write?SD_WRITE_TIMEOUT:2u*SECOND)){failed();return;}
   uint32_t mask=write?(queue.b[queue.head].bytes==512?8u:0x4008u):0x4000u;
   if((irq&mask)!=mask||!(ids&(write?1u:2u)))return;
   sync();
   if(R(RESP)&R1ERR){failed();return;}
   for(unsigned k=0;k<count;k++)if(DESC[k].flags&(SD_OWN|SD_CES)){failed();return;}
   if(!stop()){failed();return;}
-  if(write){active=WRITE_BUSY;started=timer32();return;}
+  if(write){active=WRITE_BUSY;return;}
   else{
    if(!ready(SECOND/2)){failed();return;}
    active=0;sync();slot[bank].ready=1;
@@ -100,7 +101,7 @@ void sdmedia_poll(void){
  // Keep serving the USB endpoint while the card programs flash. CMD13
  // completion, not IDMA TX complete, is the durability boundary.
  if(active==WRITE_BUSY||active==WRITE_STATUS){
-  if(now-started>5*SECOND){failed();return;}
+  if(now-started>SD_WRITE_TIMEOUT){failed();return;}
   if(active==WRITE_BUSY){
    if((R(STATUS)&0x200u)||(R(CMD)&(1u<<31)))return;
    R(RINT)=0xffffffffu;R(ARG)=rca;R(CMD)=0x8000014du;sync();active=WRITE_STATUS;return;
@@ -127,7 +128,7 @@ int sdmedia_init(uint32_t blocks,uint32_t address,uint32_t crc0,unsigned writabl
     R(WIDTH)!=1||R(CLKCR)!=0x10000||(R(DMAC)&0x80u)||(R(GCTRL)&0x20u))return 0;
  capacity=blocks;rca=address;allow_write=writable==1;
  if(!ready(SECOND/2)){failed();return 0;}
- begin(0,0);while(active)sdmedia_poll();
+ begin(0,0,SD_MSC_READ_BASE);while(active)sdmedia_poll();
  if(fault||!slot[0].ready||crc512((const volatile uint8_t*)SD_MSC_BUF0)!=crc0){failed();return 0;}
  return 1;
 }
@@ -178,11 +179,11 @@ const uint8_t *sdmedia_get(uint32_t lba,uint32_t off,uint32_t remaining,uint32_t
   uint32_t next=slot[i].lba+slot[i].blocks;
   /* Prefetch next bank only while serving a sizable command, not metadata
    * sector probes. Never overwrite the bank about to feed USB DMA. */
-  if(!active&&remaining>=4096&&next<capacity&&!sd_slot_contains(&slot[i^1],next))begin(i^1,next);
+  if(!active&&remaining>=4096&&next<capacity&&!sd_slot_contains(&slot[i^1],next))begin(i^1,next,remaining);
   if(fault){*available=0;return 0;}
   return (const uint8_t*)(uintptr_t)(sd_slot_addr(i)+(lba-slot[i].lba)*512u+off);
  }
- if(!active)begin(last_used^1,sd_window_start(lba));
+ if(!active)begin(last_used^1,sd_window_start(lba),remaining);
  return 0;
 }
 unsigned sdmedia_dma_ok(const uint8_t*p,uint32_t n){

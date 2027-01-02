@@ -22,7 +22,7 @@ var (
 )
 func mscEjectBody()string{
  if mscEjectActive{return tr("Проверяем диск, блокируем тома и завершаем запись. Может потребоваться разрешение администратора. Не отключайте кабель.","Checking disk, locking volumes and flushing writes. Administrator approval may be needed. Do not disconnect the cable.")}
- if mscEjectWaiting{return tr("Команда завершения MSC отправлена. Ожидается подтверждённый возврат в FEL (до 30 секунд).", "MSC exit command sent. Waiting for verified FEL (up to 30 seconds).")}
+ if mscEjectWaiting{return tr("Команда завершения USB Mass Storage отправлена. Ожидается подтверждённый возврат в FEL (до 30 секунд).", "USB Mass Storage exit command sent. Waiting for verified FEL (up to 30 seconds).")}
  return mscEjectNotice
 }
 func mscEjectAllowed(r result,launchSerial string)bool{
@@ -65,7 +65,7 @@ func handleMSCEject(){
    usbTestLine(mscEjectNotice)
   }else{
    mscEjectWaiting=true;mscEjectDeadline=time.Now().Add(mscEjectTimeout)
-   note:=tr("Команда завершения MSC отправлена; ждём FEL.","MSC exit command attempted; waiting for FEL.")
+   note:=tr("Команда завершения USB Mass Storage отправлена; ждём FEL.","USB Mass Storage exit command attempted; waiting for FEL.")
    if ev.err!=nil{note+="\r\n"+ev.err.Error()}
    usbTestLine(note)
   }

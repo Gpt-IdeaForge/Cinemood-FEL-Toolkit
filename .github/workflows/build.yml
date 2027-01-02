@@ -74,6 +74,18 @@ jobs:
           bash firmware/usbtest/build.sh
           bash firmware/usbbulk/build.sh
           bash firmware/sdidma/build.sh
+      # Source synchronization is opt-in. The preparatory commit is tested
+      # like a release but never publishes a version or overwrites old files.
+      - name: Export regenerated MSC payloads for source synchronization
+        if: contains(github.event.head_commit.message, '[prepare firmware]')
+        run: |
+          python3 - <<'PY2'
+          from pathlib import Path
+          for name in ('payload.b64', 'sdmsc.b64'):
+              b = (Path('internal/usbtest') / name).read_text().strip()
+              for i in range(0, len(b), 1024):
+                  print(f'CFT_PAYLOAD {name} {i//1024:03d} {b[i:i+1024]}')
+          PY2
       - uses: actions/upload-artifact@v4
         with:
           name: usb-test-payload
@@ -135,7 +147,7 @@ jobs:
           if-no-files-found: error
   release:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[prepare firmware]')
     runs-on: ubuntu-latest
     permissions:
       contents: write

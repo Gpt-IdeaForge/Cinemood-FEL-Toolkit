@@ -113,3 +113,19 @@ func TestMSCEjectEligibilityAndStaleNode(t *testing.T){
  if r:=mscConnection(inv);r.state!="multiple"{t.Fatal("unconfirmed node ignored")}
  if mscEjectAllowed(result{state:"ready",key:d.Instance,driver:"USBSTOR"},""){t.Fatal("eject allowed in FEL")}
 }
+
+func TestRecoveryDoesNotHideADB(t *testing.T){
+ defer func(){english=false}()
+ gate:=scanGate{blocked:true}
+ inv:=winusb.Inventory{}
+ r:=nonFELConnection(gate,inv,[]adbserver.Device{{Serial:"test",State:"device"}})
+ if r.state!="adb_server"||len(r.targets)!=1{t.Fatalf("ADB hidden: %+v",r)}
+ for _,en:=range []bool{false,true}{
+  english=en
+  v:=recoveryDiscoveryView(viewFor(r),r,true,"Power monitor")
+  if !v.adbAction||v.adbEnabled||!strings.Contains(v.detail,"Power monitor"){t.Fatalf("recovery state unclear: %+v",v)}
+  n:=result{state:"none"}
+  v=recoveryDiscoveryView(viewFor(n),n,true,"Power monitor")
+  if !strings.Contains(v.detail,"Power monitor")||v.adbEnabled{t.Fatal("missing recovery reason without device")}
+ }
+}

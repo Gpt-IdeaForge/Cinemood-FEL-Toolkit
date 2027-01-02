@@ -60,7 +60,7 @@ func SelectFEL(inv Inventory,key string)(Device,error){
  return d,nil
 }
 func SupportsMSCExit(hardwareID string)bool{
- return strings.EqualFold(hardwareID,USBTestID+"&REV_0703")
+ return strings.EqualFold(hardwareID,USBTestID+"&REV_0703")||strings.EqualFold(hardwareID,USBTestID+"&REV_0704")
 }
 func MSCExitCDB(instance string)([16]byte,error){
  var c [16]byte

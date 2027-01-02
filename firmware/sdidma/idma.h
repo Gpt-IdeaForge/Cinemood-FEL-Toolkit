@@ -11,7 +11,13 @@
 #define SD_TEST_BYTES (16u*1024u*1024u)
 #define SD_CHUNK (1024u*1024u)
 #define SD_SEG 32768u
-#define SD_DESC_MAX (SD_CHUNK/SD_SEG)
+/* The standalone read-only diagnostic keeps its tested 1 MiB transfers.
+ * MSC opts into a larger chain without changing the diagnostic ABI. */
+#ifndef SD_TRANSFER_MAX
+#define SD_TRANSFER_MAX SD_CHUNK
+#endif
+#define SD_DESC_MAX (SD_TRANSFER_MAX/SD_SEG)
+_Static_assert(SD_TRANSFER_MAX%SD_SEG==0 && SD_DESC_MAX<=128,"IDMA chain bound");
 #define SD_MAGIC 0x36414453u
 #define SD_CFG_MAGIC 0x36474643u
 #define SD_RESULT_ADDR 0x4800u
@@ -32,10 +38,10 @@
 #define SD_DESC_NOIRQ 2u
 struct sd_desc {uint32_t flags,bytes,buf,next;};
 static inline unsigned sd_range(uint32_t lba,uint32_t bytes,uint32_t last){
- return bytes&&bytes<=SD_CHUNK&&!(bytes&511u)&&lba<=last&&(bytes/512u-1u)<=last-lba;
+ return bytes&&bytes<=SD_TRANSFER_MAX&&!(bytes&511u)&&lba<=last&&(bytes/512u-1u)<=last-lba;
 }
 static inline unsigned sd_buffer(uint32_t dst,uint32_t bytes){
- if(!bytes||bytes>SD_CHUNK||(dst&511u))return 0;
+ if(!bytes||bytes>SD_TRANSFER_MAX||(dst&511u))return 0;
  return (dst>=SD_A&&dst-SD_A<=SD_TEST_BYTES-bytes)||(dst>=SD_B&&dst-SD_B<=SD_TEST_BYTES-bytes);
 }
 static inline unsigned sd_descriptors(volatile struct sd_desc *d,uint32_t dst,uint32_t bytes){

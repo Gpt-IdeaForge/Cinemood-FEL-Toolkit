@@ -35,9 +35,11 @@ int main(void){
  assert(msc_link_action(0,1,0)==MSC_LINK_NONE);
  assert(msc_link_action(1,0,1)==MSC_LINK_NONE);
  assert(led_data(0x875,LED_WHITE)==0x805&&led_data(0x800,LED_PURPLE)==0x820);
- led_state s={0,LED_GREEN,0};assert(led_color(&s,LED_INTERVAL,LED_BLUE,0,1,0)==LED_RED);
- assert(led_color(&s,2*LED_INTERVAL,LED_BLUE,1,0,0)==LED_PURPLE);
- assert(led_color(&s,3*LED_INTERVAL,LED_BLUE,0,0,1)==LED_YELLOW);
- s=(led_state){UINT32_MAX-LED_INTERVAL+1,LED_GREEN,0};assert(led_color(&s,0,LED_WHITE,0,0,0)==LED_GREEN);
- puts("PASS: MSC STOP vs session-bound explicit exit, reconnect/flush gating, active-low LED, priorities and timer wrap");
+ assert(led_color(LED_BLUE,0,1,1,0)==LED_RED);
+ assert(led_color(LED_BLUE,1,0,1,0)==LED_PURPLE);
+ assert(led_color(LED_BLUE,1,1,0,0)==LED_RED); // detached drain is still writing
+ assert(led_color(LED_BLUE,0,0,0,1)==LED_YELLOW);
+ assert(led_color(LED_WHITE,0,0,1,0)==LED_GREEN);
+ assert(led_color(LED_WHITE,0,0,0,0)==LED_WHITE);
+ puts("PASS: MSC STOP vs session-bound explicit exit, reconnect/flush gating, active-low LED, priority and activity states");
 }

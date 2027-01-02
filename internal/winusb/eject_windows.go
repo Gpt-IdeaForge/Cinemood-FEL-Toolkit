@@ -2,6 +2,7 @@ package winusb
 
 import (
  "encoding/binary"
+ "errors"
  "fmt"
  "sort"
  "strings"
@@ -18,6 +19,7 @@ var (
 )
 const (
  ioDiskNumber=0x002d1080
+ ioDiskIsWritable=0x00070024 // IOCTL_DISK_IS_WRITABLE
  ioExtents=0x00560000
  ioSCSI=0x0004d004
  fsLock=0x00090018
@@ -44,7 +46,7 @@ func currentExitTarget(instance,location string)(Device,error){
  inv,e:=Scan();if e!=nil{return Device{},e}
  d,e:=ejectTarget(inv,instance);if e!=nil{return Device{},e}
  if !SamePort(d.Location,location)||!SupportsMSCExit(d.HardwareID)||len(d.DiskPaths)!=1{
-  return Device{},fmt.Errorf("exact MSC 0.7.3 disk interface/location not confirmed; use Windows removal and Right")
+  return Device{},fmt.Errorf("exact supported MSC disk interface/location not confirmed; use Windows removal and Right")
  }
  return d,nil
 }
@@ -120,6 +122,13 @@ func scsiCommand(h syscall.Handle,cdb []byte)error{
  if p.Pass.Status!=0{return fmt.Errorf("SCSI %02X status %02X, sense % X",cdb[0],p.Pass.Status,p.Sense[:18])}
  return nil
 }
+// A hardware write-protect result is the only reason to omit flushes.
+ // Failure to query the exact medium is not evidence that it is read-only.
+func mediaReadOnly(e error)(bool,error){
+ if e==nil{return false,nil}
+ if errors.Is(e,syscall.Errno(19)){return true,nil} // ERROR_WRITE_PROTECT
+ return false,fmt.Errorf("query disk write protection: %w",e)
+}
 // RequestMSCExit is explicit, never a generic PnP remove/reset. Perform OS
 // volume locks/flush first, keep locks until the session-bound CDB returns.
 // If a raw writer is still open, exclusive disk open must fail. No fallback
@@ -149,13 +158,17 @@ func RequestMSCExit(instance,location string)(sent bool,err error){
  n,e:=diskNumber(disk);if e!=nil||n!=number{return false,fmt.Errorf("disk number changed: %v",e)}
  again,e:=currentExitTarget(instance,location);if e!=nil||!strings.EqualFold(again.DiskPaths[0],path){return false,fmt.Errorf("disk attachment changed: %v",e)}
  after,e:=volumeNames();if e!=nil||strings.Join(before,"|")!=strings.Join(after,"|"){return false,fmt.Errorf("volume topology changed: %v",e)}
+ // The exclusive handle and verified attachment determine write protection,
+ // not GUI options (which may belong to a previous session).
+ _,e=ioctl(disk,ioDiskIsWritable,nil,nil)
+ readOnly,e:=mediaReadOnly(e);if e!=nil{return false,e}
  for _,v:=range volumes{
-  if e=syscall.FlushFileBuffers(v);e!=nil{return false,fmt.Errorf("volume flush: %w",e)}
+  if !readOnly{if e=syscall.FlushFileBuffers(v);e!=nil{return false,fmt.Errorf("volume flush: %w",e)}}
   if _,e=ioctl(v,fsDismount,nil,nil);e!=nil{return false,fmt.Errorf("volume dismount: %w",e)}
  }
  // Explicitly flush the device even for a RAW/letterless target. Allow
  // medium removal only after the OS locks; standard STOP never resets it.
- if e=scsiCommand(disk,[]byte{0x35,0,0,0,0,0,0,0,0,0});e!=nil{return false,e}
+ if !readOnly{if e=scsiCommand(disk,[]byte{0x35,0,0,0,0,0,0,0,0,0});e!=nil{return false,e}}
  if e=scsiCommand(disk,[]byte{0x1e,0,0,0,0,0});e!=nil{return false,e}
  again,e=currentExitTarget(instance,location);if e!=nil||!strings.EqualFold(again.DiskPaths[0],path){return false,fmt.Errorf("disk attachment changed before exit: %v",e)}
  return true,scsiCommand(disk,cdb[:])

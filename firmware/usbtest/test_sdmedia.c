@@ -15,12 +15,16 @@ int main(void){
  assert(SD_MSC_BUF0>=0x48000000u&&SD_MSC_BUF1+SD_MSC_WINDOW<=0x50000000u);
  assert(SD_MSC_BUF0+SD_MSC_WINDOW<=SD_MSC_BUF1&&SD_MSC_BUF1+SD_MSC_WINDOW<=SD_DESC);
  assert(sd_window_start(255)==0&&sd_window_start(256)==256&&sd_window_start(0xffffffffu)==0xffffff00u);
- assert(sd_window_blocks(1000,768)==232&&sd_window_blocks(1000,1000)==0&&sd_window_blocks(0xffffffffu,0xffffff00u)==255);
+ assert(sd_window_blocks(1000,768,4096)==232&&sd_window_blocks(1000,1000,4096)==0&&sd_window_blocks(0xffffffffu,0xffffff00u,SD_MSC_WINDOW)==255);
  sd_slot s={768,232,0};assert(!sd_slot_contains(&s,768)&&!sd_slot_bytes(&s,768,0,512));
  s.ready=1;assert(sd_slot_contains(&s,999)&&!sd_slot_contains(&s,1000));
  assert(sd_slot_bytes(&s,999,448,512)==64&&sd_slot_bytes(&s,998,0,4096)==1024&&sd_slot_bytes(&s,999,512,512)==0);
- struct sd_desc d[SD_DESC_MAX];
- assert(sd_descriptors(d,SD_MSC_BUF0,SD_MSC_WINDOW)==4&&d[3].buf==SD_MSC_BUF0+3*SD_SEG);
+ assert(sd_window_blocks(100000,0,512)==256);
+ assert(sd_window_blocks(100000,0,65536)==256);
+ assert(sd_window_blocks(100000,0,SD_MSC_WINDOW)==2048);
+ assert(sd_window_blocks(100000,0,0xffffffffu)==2048);
+ struct sd_desc d[SD_DESC_MAX+1];d[SD_DESC_MAX].flags=0x12345678;
+ assert(sd_descriptors(d,SD_MSC_BUF0,SD_MSC_WINDOW)==32&&d[31].buf==SD_MSC_BUF0+31*SD_SEG);
  assert(sd_descriptors(d,SD_MSC_BUF1,512)==1&&d[0].buf==SD_MSC_BUF1);
  /* Physical 128 GB capacity, sector addressing past 4 GiB, RO sense,
   * range/overflow rejection and partial read failure are all independent
@@ -83,8 +87,13 @@ int main(void){
  cbw(c,0x1a,24,1,6);c[17]=8;c[19]=24;assert(!bot_plan(&b,c,31)&&b.data[2]==0x80&&b.data[6]==0);
  cbw(c,0x35,0,0,10);assert(!bot_plan(&b,c,31)&&!b.flush&&!b.status);
  assert(SD_MSC_BUF1+SD_MSC_WINDOW<=SD_WRITE0&&SD_WRITE0+SD_WRITE_BYTES<=SD_WRITE1&&SD_WRITE1+SD_WRITE_BYTES<=SD_DESC);
- assert(sd_descriptors(d,SD_WRITE0,SD_WRITE_BYTES)==32);
- assert(sd_descriptors(d,SD_WRITE1,SD_WRITE_BYTES)==32);
+ assert(sd_descriptors(d,SD_WRITE0,SD_WRITE_BYTES)==128);
+ assert(sd_descriptors(d,SD_WRITE1,SD_WRITE_BYTES)==128);
+ assert(d[127].buf==SD_WRITE1+127*SD_SEG&&d[127].next==0);
+ assert(d[127].flags==(SD_OWN|SD_DESC_CHAIN|SD_DESC_LAST|SD_DESC_END));
+ assert(d[126].next==SD_DESC+127*16&&d[128].flags==0x12345678);
+ assert(!sd_descriptors(d,SD_WRITE1,SD_WRITE_BYTES+512));
+ assert(sd_range(0,SD_WRITE_BYTES,8191)&&!sd_range(0,SD_WRITE_BYTES,8190));
  puts("PASS: physical SD RO/RW BOT, cache mode, FUA, flush, eject, 32-bit LBA, failure residue, DMA banks");
  return 0;
 }

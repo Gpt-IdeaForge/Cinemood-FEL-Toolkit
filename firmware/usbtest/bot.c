@@ -110,7 +110,7 @@ int bot_plan(bot_t*b,const uint8_t*c,unsigned n){
    if(c[17]==0){p[1]=0;p[3]=1;p[4]=0;size=5;}
    else {fail(b,5,0x24);break;}
   }else if(c[17]!=0){fail(b,5,0x24);break;}
-  else{p[1]=0x80;p[2]=4;p[3]=2;p[4]=31;copy(p+8,CFT_SCSI_VENDOR,8);copy(p+16,CFT_SCSI_PRODUCT,16);copy(p+32,"0703",4);size=36;}
+  else{p[1]=0x80;p[2]=4;p[3]=2;p[4]=31;copy(p+8,CFT_SCSI_VENDOR,8);copy(p+16,CFT_SCSI_PRODUCT,16);copy(p+32,"0704",4);size=36;}
   size=min(size,alloc);break;
  case 0x03: /* REQUEST SENSE (fixed format) */
   p[0]=0x70;p[2]=b->key;p[7]=10;p[12]=b->asc;size=min(18,c[19]);b->key=b->asc=0;break;

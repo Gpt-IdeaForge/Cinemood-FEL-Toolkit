@@ -79,7 +79,7 @@ func queueUSBTest(){
  resetUSBTest();mscEjectNotice="";usbTestSerial=serial;usbTestKey=key;usbTestPort=last.port;usbTestGeneration=g
  usbTestActive=true;usbSessionMiB=mib;usbSessionReadOnly=ro;usbSessionSD=useSD
  access:="RW";if ro{access="RO"}
- if useSD{usbTestLine(fmt.Sprintf("USB 2.0 HS-capable / SD %s / MMC2 IDMA 50 MHz 4-bit, phase 3/3 / read 2 x 128 KiB / %s",access,serial));if !ro{usbTestLine("Write-back: 2 x 1 MiB / USB DMA OUT + MMC2 IDMA / FUA and flush supported")}}else{
+ if useSD{usbTestLine(fmt.Sprintf("USB 2.0 HS-capable / SD %s / MMC2 IDMA 50 MHz 4-bit, phase 3/3 / read 2 x 1 MiB (adaptive) / %s",access,serial));if !ro{usbTestLine("Write-back: 2 x 4 MiB / USB DMA OUT + MMC2 IDMA / FUA and flush supported")}}else{
  usbTestLine(fmt.Sprintf("USB 2.0 HS-capable / HS double FIFO + DMA IN/OUT (>= 4 KiB; FS/tail PIO) / RAM disk %s / %d x 512 / %s",access,mib*2048,serial))}
  usbTestLine(fmt.Sprintf("LED indication: %t",usbLED));render();maybeStartUSBTest()
 }

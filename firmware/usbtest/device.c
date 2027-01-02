@@ -37,7 +37,6 @@ static uint8_t state,ejected;
 static uint32_t disk_blocks;
 static uint8_t offline,vbus_present=1;
 static uint8_t led_enabled,led_base,led_last=0xffu;
-static led_state indicator;
 #ifdef CFT_SD_MSC
 static uint8_t exit_failed;
 #endif
@@ -53,7 +52,7 @@ static keyhold_t keyhold;
 static uint32_t old_key_ctrl,old_key_intc;
 static uint8_t keys_enabled;
 enum {WAIT_CBW,DATA_IN,WAIT_CLEAR,CSW,CSW_SENT,RESET_REQUIRED,DMA_IN,DMA_DRAIN,DATA_OUT,DMA_OUT};
-static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,3,7,1,2,3,1};
+static const uint8_t dev[]={18,1,0,2,0,0,0,64,9,0x12,1,0,4,7,1,2,3,1};
 static const uint8_t qualifier[]={10,6,0,2,0,0,0,64,1,0};
 static const uint8_t cfg[]={9,2,32,0,1,1,0,0x80,250,9,4,0,0,2,8,6,0x50,0,7,5,0x81,2,64,0,0,7,5,0x02,2,64,0,0};
 static void barrier(void){__asm__ volatile("dsb sy":::"memory");}
@@ -85,19 +84,17 @@ static void led_init(unsigned enable,unsigned base){
  LED_DAT=led_data(LED_DAT,0);barrier();
  LED_CFG=(c&~LED_MUX_MASK)|LED_OUTPUTS;barrier();
  if((LED_CFG&LED_MUX_MASK)!=LED_OUTPUTS)return;
- led_enabled=1;indicator.at=timer32();led_show(base);
+ led_enabled=1;led_show(base);
 }
-static void led_activity(unsigned color){if(led_enabled)indicator.activity|=color;}
-static void led_poll(uint32_t now){
- if(!led_enabled||(uint32_t)(now-indicator.at)<LED_INTERVAL)return;
+static void led_poll(void){
+ if(!led_enabled)return;
  unsigned writing=0,failed=0;
 #ifdef CFT_SD_MSC
  writing=sdmedia_writing();failed=sdmedia_fault()||exit_failed;
 #endif
  if(state==DATA_OUT||state==DMA_OUT)writing=1;
- if(state==DATA_IN||state==DMA_IN||state==DMA_DRAIN){if(bot.read_blocks)led_activity(LED_GREEN);}
- unsigned c=led_color(&indicator,now,led_base,offline,writing,failed);
- led_show(c); // the interval has already elapsed
+ unsigned reading=bot.read_blocks&&(state==DATA_IN||state==DMA_IN||state==DMA_DRAIN);
+ led_show(led_color(led_base,offline,writing,reading,failed));
 }
 static void dma_tx_pio(void){
  sel(1);
@@ -338,7 +335,6 @@ static void poll_bot(void){
   bot.unavailable=sdmedia_fault()!=0;
 #endif
   if(bot_plan(&bot,c,31)){bad();return;}
-  if(bot.write_blocks)led_activity(LED_RED);else if(bot.read_blocks&&bot.wire)led_activity(LED_GREEN);
   offset=0;if(bot.stall_out)halt(2,1);
   state=bot.wire?(bot.write_blocks?DATA_OUT:DATA_IN):bot.stall_in?WAIT_CLEAR:CSW;
   rx_at=timer32();
@@ -461,7 +457,7 @@ static unsigned request_fel(void){
  return 1;
 }
 #ifdef CFT_SD_MSC
-static void led_shutdown(void){led_poll(timer32());}
+static void led_shutdown(void){led_poll();}
 #endif
 static void return_fel(void){
  // Do not claim a normal exit or arm the FEL marker before we know that
@@ -575,7 +571,7 @@ void usb_main(void){
   // Never initiate an automatic reset of a possibly active SD controller.
 #endif
   if(!offline&&(!exit_pending||state!=WAIT_CBW))poll_bot();
-  if(led_enabled)led_poll(now);
+  if(led_enabled)led_poll();
 #ifdef CFT_SD_MSC
   if(exit_failed)continue; // failed/uncertain drain: no reset or automatic retry
 #endif

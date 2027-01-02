@@ -137,7 +137,15 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   put("usbtest",m,y,bw,u(32));put("bulk",m+bw+gap,y,content-bw-gap,u(32));y+=u(32)+gap
   put("ledinfo",m,y,bw,u(32));y+=u(32)+u(8)
  }else if s.tool==7{
-  put("ledenable",m,y,content,u(30));y+=u(30)+u(12)
+  put("ledenable",m,y,content,u(30));y+=u(30)+u(8)
+  bw:=(content-gap)/2
+  for i:=range ledLegend{
+   x:=m+(i%2)*(bw+gap)
+   put(ledLegendName(i,true),x,y,u(20),u(22))
+   put(ledLegendName(i,false),x+u(24),y,bw-u(24),u(22))
+   if i%2==1{y+=u(24)}
+  }
+  y+=u(6)
  }else if s.tool==5{
   put("ramradio",m,y,u(140),u(24));put("sdradio",m+u(150),y,u(190),u(24))
   put("ramlabel",m+u(350),y+u(3),u(58),u(20));put("ramsize",m+u(410),y,u(105),u(24))

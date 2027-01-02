@@ -4,9 +4,9 @@
 
 An independent diagnostic and recovery tool for CINEMOOD IVI projectors with an Allwinner A33 and internal microSD storage.
 
-**Status: v0.7.3 preview.** Experimental USB Mass Storage for SD (read-only by default; writes require confirmation) and RAM disk. v0.6.1 diagnostics confirmed 24.08–24.09 MB/s on the 32 GB card with full byte comparison and controller recovery. v0.5.5 tested on CINEMOOD IVI: USB Bulk DMA IN 47.12 and DMA OUT with verification 28.15 MB/s; RAM Mass Storage 43.19 MB/s read, 40.87 MB/s write (CrystalDiskMark), formatting, three 128 MiB cycles with matching SHA-256 and intact initial files. The 32 GB card reached 23.42 MB/s reading via USB Image Tool. On v0.7.1 the user restored an entire 32 GB card and booted its original firmware (about 12 MB/s; no whole-card hash comparison). Built-in image creation/restoration is not yet available.
+**Status: v0.7.4 preview.** Experimental USB Mass Storage for SD (read-only by default; writes require confirmation) and RAM disk. v0.6.1 diagnostics confirmed 24.08–24.09 MB/s on the 32 GB card with full byte comparison and controller recovery. v0.5.5 tested on CINEMOOD IVI: USB Bulk DMA IN 47.12 and DMA OUT with verification 28.15 MB/s; RAM Mass Storage 43.19 MB/s read, 40.87 MB/s write (CrystalDiskMark), formatting, three 128 MiB cycles with matching SHA-256 and intact initial files. The 32 GB card reached 23.42 MB/s reading via USB Image Tool. On v0.7.1 the user restored an entire 32 GB card and booted its original firmware (about 12 MB/s; no whole-card hash comparison). Built-in image creation/restoration is not yet available.
 
-**New in v0.7.3:** normal safe removal and cable disconnection retain MSC and RAM contents while powered. Toolkit eject or hold Right explicitly exits to FEL. Eject and ADB reboot button flicker fixed. Optional RGB LED indication. New logic requires hardware validation.
+**New in v0.7.4:** adaptive dual 1 MiB SD read banks and dual 4 MiB write-back banks, explicit read-only disk exit fix, recovery-aware ADB discovery and activity-driven RGB LED legend. Clocks and USB DMA chunks are unchanged. Physical performance and integrity must be verified before trusting SD writes.
 
 **New in v0.6.5:** a separate direct BootROM FEL startup profile (no card or damaged bootloader). After power checks and an exact match of 12 CCU registers, the toolkit enables the 600 MHz PLL Peripheral, DMA and MBUS with lock/readback checks, then uses the existing DRAM helper. Unknown or intermediate profiles are refused. Previously tested cold and warm profiles are retained. The new sequence requires testing on the physical projector; SD write algorithms from v0.6.4 are unchanged.
 
@@ -91,7 +91,7 @@ Do not replace ADB, hub, keyboard or card reader drivers. Do not disable driver-
 ## 5. First launch
 
 - Download the versioned Windows x64 EXE from [Releases](https://github.com/Gpt-IdeaForge/Cinemood-FEL-Toolkit/releases). A SHA-256 checksum is published alongside it.
-- Run `Cinemood-FEL-Toolkit-v0.7.3-x64.exe` directly, without extraction. Go, .NET, Python, libusb, sunxi-fel and ADB are not required for FEL. The EXE is currently unsigned. Windows 10 or 11 x64 is required; Windows 7/8 are unsupported by the current Go 1.24 build.
+- Run `Cinemood-FEL-Toolkit-v0.7.4-x64.exe` directly, without extraction. Go, .NET, Python, libusb, sunxi-fel and ADB are not required for FEL. The EXE is currently unsigned. Windows 10 or 11 x64 is required; Windows 7/8 are unsupported by the current Go 1.24 build.
 - The first screen automatically checks USB; the En / Ru switch changes language without restarting. The status appears at the top, with relevant recommendations below. Guide and Zadig links are clickable, with no manual check button.
 - Possible states: device not connected; ADB connected, without a working driver, authorization required or offline; unidentified USB device with a problem; FEL without WinUSB; FEL with driver but no response; multiple FEL devices; unsupported processor; verified A33 FEL. USB identification does not confirm the projector model. For an unidentified device, check the hardware IDs; do not install WinUSB on arbitrary devices.
 - If FEL responds, the application displays USB ID, driver, SoC, protocol version and scratchpad. Next is enabled only after successful A33 verification. When ADB is connected, the Reboot into FEL button is shown. The application uses an already-authorized local ADB server or its own USB ADB transport with a working WinUSB driver. With a direct connection, Android may request authorization of a new key: approve it on the projector. The Toolkit key is created only when authorization is requested and stored in the user's Cinemood-FEL-Toolkit configuration directory; adb.exe keys are not read. The button is enabled in all detected ADB states, including offline, missing authorization and driver errors; connection errors are shown when the command is attempted. With several devices, choose the intended target in the dialog. The `efex` command is firmware-specific, so select your projector. The IdeaForge and ChatGPT logos open their respective websites.
@@ -119,6 +119,8 @@ Operations use the built-in FEL protocol, without launching PowerShell or sunxi-
 
 Go 1.24 or newer is required only by developers. The application uses the Go standard library, system Win32/WinUSB APIs and its own FEL version-query implementation.
 
+Before building, regenerate native helpers from the same commit using the ARM cross-compiler on Linux/WSL (as CI does): `bash firmware/usbtest/build.sh`, `bash firmware/usbbulk/build.sh`, `bash firmware/sdidma/build.sh`. Do not embed stale payloads from other versions.
+
 ```powershell
 go test ./...
 go vet ./...
@@ -131,13 +133,7 @@ These commands target Windows x64. Protocol tests use simulated USB, so they do 
 
 ## 7. What's next
 
-- Power management was confirmed on the projector; the next stage is SD diagnostics in FEL.
-- SD diagnostics: initialization, CID/CSD, capacity and read-only test sectors.
-- SD image backup with progress, error handling and SHA-256.
-- Guarded image restoration after verifying backup on a spare card.
-- USB Mass Storage (read-only first) and extended battery diagnostics.
-
-FEL is the initial control channel. Fast SD access will require verified RAM code or another verified transport. Image writing will only be enabled after testing and implementation of safeguards.
+See [ROADMAP.md](ROADMAP.md) for the stabilization checklist and planned 0.8.x features.
 
 ## References
 
@@ -160,7 +156,7 @@ The device name is IdeaForge USB Disk (Windows: Idea Forge USB Disk USB Device).
 
 Safe removal and moving between computers: finish disk operations, use Windows/Linux normal safe removal and unplug. The projector stays in MSC while powered; its USB serial and RAM contents are retained when attached to a different PC. Abrupt disconnect can lose an incomplete command or unflushed OS cache. Ordinary suspend is not eject.
 
-Return to FEL: finish operations, click Toolkit Eject and return to FEL. The application verifies the exact disk, locks its volumes, flushes caches, dismounts volumes and sends a session-specific SCSI command. Windows requires administrative privileges for direct disk and volume access. Toolkit requests UAC only for the explicit exit operation when needed; running the entire application as administrator is not required. Busy/uncertain operations are not forced. Known issue in 0.7.3: explicit exit from a read-only RAM/SD disk can fail with “The media is write protected”; use the alternative below. Alternatively, use normal safe removal and hold Right for about 3 seconds. RAM is lost on FEL/reset/power loss. Older MSC firmware does not support Toolkit explicit exit.
+Return to FEL: finish operations, click Toolkit Eject and return to FEL. The application verifies the exact disk, locks its volumes, flushes caches, dismounts volumes and sends a session-specific SCSI command. Windows requires administrative privileges for direct disk and volume access. Toolkit requests UAC only for the explicit exit operation when needed; running the entire application as administrator is not required. Busy/uncertain operations are not forced. For a disk confirmed read-only by Windows IOCTL_DISK_IS_WRITABLE, unnecessary volume and disk flushes are skipped while locking, dismounting, identity checks and session-specific exit remain mandatory. Unknown media status is not treated as read-only. This fixes the 0.7.3 write-protected error in code; test on your Windows system. Alternatively, use normal safe removal and hold Right for about 3 seconds. RAM is lost on FEL/reset/power loss. Older MSC firmware does not support Toolkit explicit exit.
 
 For the initial v0.5.5 check, first run USB Bulk Benchmark and confirm all DMA OUT passes succeed. Then connect a populated 512 MiB writable RAM disk. Copy a small test file from the PC to the disk and back, compare SHA-256; in CrystalDiskMark select the RAM disk and a 64 MiB test size, not 1 GiB. Do not store your only copy of valuable files in RAM. After read/write checks test stability and return to FEL. Tested DRAM module source is in firmware/dramtest, V3 is in experiment/dram.
 
@@ -176,25 +172,25 @@ The implementation is based on the register layout and internal DMA sequence in 
 
 ### LED indication
 
-Open LED indication on the mode-selection page. Enabled by default on Toolkit startup; applies to the next MSC launch. Uncheck to disable indication. This does not affect USB Bulk or stock firmware.
+Open LED indication on the mode-selection page. Enabled by default on Toolkit startup; applies to the next USB Mass Storage launch. Uncheck to disable indication. This does not affect USB Bulk or stock firmware.
 
 | Color | State |
 |---|---|
 | Blue | SD Mass Storage idle |
 | White | RAM Mass Storage idle |
-| Blinking green | Reading |
-| Blinking red | Writing, including draining pending writes |
-| Purple | Cable disconnected, MSC retained |
+| Green (active) | Reading |
+| Red (active) | Writing, including draining pending writes |
+| Purple | Cable disconnected, USB Mass Storage retained |
 | Yellow | Critical failure |
 | Off | FEL or indication disabled |
 
-LED updates occur at most four times per second, with no transfer-blocking delays; priority is fault > write > read > idle. If VBUS detection is unavailable, physical cable loss may not be detected.
+LEDs show actual activity without artificial blinking or hold delays; GPIO is written only on color changes. Priority: fault > write/drain > detached > read > idle. If VBUS detection is unavailable, physical cable loss may not be detected.
 
-### USB Mass Storage — SD card (v0.6.4, experimental)
+### USB Mass Storage — SD card (experimental)
 
 Select “SD card” in USB Mass Storage. “Read-only” is enabled by default, RAM disk size and population controls are disabled. Before connection, power settings are checked without voltage changes, DRAM, CID/CSD, LBA 0/16/2048, High Speed support, and a short 128 KiB CMD18 IDMA read at 50 MHz / 4-bit, phases 3/3, fully compared against the PIO reference. On error the disk is not connected; reconnect the projector and do not automatically repeat failed operations.
 
-A separate ARM module verifies the MMC2 profile, rereads LBA0 and compares CRC32 before enabling USB. It exposes the entire physical disk with its original 512-byte sectors and real capacity. Windows may show several partitions, including RAW/ext4; **do not format, initialize or repair** them. RO sets the WP flag, rejects SCSI write commands, and blocks SD write command dispatch. Erase/UNMAP commands are unsupported in both modes. Two independent non-cacheable 128 KiB buffers allow overlapping CMD18 IDMA with USB DMA IN. On read error, the disk does not substitute zeros: it sends a SCSI error with the remaining untransferred byte count, and further reads are blocked until returning to FEL. Ejection and FEL return work as for the RAM disk; do not remove the card while the projector is running.
+A separate ARM module verifies the MMC2 profile, rereads LBA0 and compares CRC32 before enabling USB. It exposes the entire physical disk with its original 512-byte sectors and real capacity. Windows may show several partitions, including RAW/ext4; **do not format, initialize or repair** them. RO sets the WP flag, rejects SCSI write commands, and blocks SD write command dispatch. Erase/UNMAP commands are unsupported in both modes. Two independent non-cacheable 1 MiB buffers allow overlapping CMD18 IDMA with USB DMA IN. A small request keeps the tested 128 KiB read-ahead; larger requests may use up to 1 MiB. On read error, the disk does not substitute zeros: it sends a SCSI error with the remaining untransferred byte count, and further reads are blocked until returning to FEL. Ejection and FEL return work as for the RAM disk; do not remove the card while the projector is running.
 
 First use a backed-up card. Check the correct capacity and read-only status in Disk Management, compare sectors LBA 0/16/2048 with the log and backup image. To measure speed, run `Cinemood-ReadBenchmark.ps1` in Volume mode on an existing partition (read-only); do not use write benchmarks. In v0.6.2 reading the 32 GB card reached 23.42 MB/s; sustained reading and the complete image hash still need separate confirmation.
 
@@ -204,7 +200,7 @@ For experimental writes, clear “Read-only” and confirm that a verified backu
 
 Windows may automatically write to SD, including creating or modifying System Volume Information. The toolkit does not check or modify Windows settings; use RO to prevent writes.
 
-SD RW accepts only SCSI WRITE(6/10/12/16) validated for range and length. Write-back caching (WCE=1) uses two 1 MiB non-cacheable DRAM banks. USB DMA OUT/PIO fills one bank while MMC2 IDMA writes the other with CMD24/25. Adjacent LBAs are coalesced; partial banks are flushed after 5 ms idle, a non-contiguous write, or when full. Ordinary WRITE is acknowledged after full reception into RAM, without waiting for SD; sudden power loss may lose acknowledged data. FUA, SYNCHRONIZE CACHE, reads after writes, and explicit eject wait for all accepted writes and CMD13 TRAN/READY. On error further SD operations are blocked; writes are not retried automatically. On FEL return the firmware attempts to finish accepted writes; unconfirmed programming blocks watchdog reset. System eject retains MSC; explicit FEL exit requires hardware validation. Physical write performance and integrity of the new version need testing.
+SD RW accepts only SCSI WRITE(6/10/12/16) validated for range and length. Write-back caching (WCE=1) uses two 4 MiB non-cacheable DRAM banks (up to 128 IDMA descriptors of 32 KiB each). USB DMA OUT/PIO fills one bank while MMC2 IDMA writes the other with CMD24/25. Adjacent LBAs are coalesced; partial banks are flushed after 5 ms idle, a non-contiguous write, or when full. Ordinary WRITE is acknowledged after full reception into RAM, without waiting for SD; sudden power loss may lose acknowledged data. FUA, SYNCHRONIZE CACHE, reads after writes, and explicit eject wait for all accepted writes and CMD13 TRAN/READY. The SD write transfer and programming share a 30-second budget; USB inactivity remains 30 seconds, and final drain has its own 30-second budget. On error further SD operations are blocked; writes are not retried automatically. On FEL return the firmware attempts to finish accepted writes; unconfirmed programming blocks watchdog reset. System eject retains MSC; explicit FEL exit requires hardware validation. Physical write performance and integrity of the new version need testing.
 
 For the first test use a test card, copy a small file to an accessible FAT partition, eject, reconnect RO, read the file and compare SHA-256. Verify small operations first, then sustained sequential read/write; do not restore a full image until integrity has been checked.
 
@@ -213,3 +209,5 @@ For the first test use a test card, copy a small file to an accessible FAT parti
 A separate dashboard tool, without SD, SCSI, a RAM disk or USBSTOR. The temporary ARM module uses the same verified DRAM initialization, a 128 KiB immutable pattern, a separate 128 KiB receive buffer and its own WinUSB interface. High Speed always uses double FIFO; Full Speed uses single FIFO. Connect the interface and then run PIO and DMA measurements. USB ID 1209:0002 is **for private laboratory testing only**, not for distributed devices; the PID is not unique. If Windows does not install WinUSB automatically, use Zadig only for Cinemood USB Bulk (1209:0002); do not change the FEL or MSC drivers.
 
 At High Speed each pass reads/transfers 32 MiB, at Full Speed 4 MiB. Requests are 4/64/1024 KiB for IN and DMA OUT, 64/1024 KiB for PIO OUT. DMA IN/OUT are skipped at FS. DMA OUT verifies every received word against a unique pattern based on absolute offset and checks guard regions around the buffer. The report includes host transfer time, native time with verification, PIO/DMA bytes and the number of DMA transactions. Only a complete match of pattern and counters passes. On error the test stops; return to FEL. “Return to FEL”, holding Right and physically unplugging the cable use the verified RTC/watchdog mechanism. In v0.5.3 double FIFO was verified on the projector: 33.45 MB/s PIO IN, 47.62 MB/s DMA IN and 15.56 MB/s verified PIO OUT. DMA OUT requires hardware testing. Do not publish the test build as a stable release.
+
+If a previous FEL operation is unconfirmed, Toolkit continues read-only ADB/USB discovery but blocks new commands. Follow the cold-restart instructions, enter FEL with the physical buttons, and confirm the restart; the persistent recovery marker is not removed merely because Android is detected.

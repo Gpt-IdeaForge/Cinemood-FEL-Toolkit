@@ -4,9 +4,9 @@
 /* Ordered, two-bank write-back queue. A reservation is exclusively owned
  * by USB until complete; it is never visible to SD DMA. A sealed bank is
  * immutable through card programming and CMD13 TRAN/READY. */
-#define SD_WRITE_BYTES (1024u*1024u)
+#define SD_WRITE_BYTES (4u*1024u*1024u)
 #define SD_WRITE0 0x49300000u
-#define SD_WRITE1 0x49500000u
+#define SD_WRITE1 0x49700000u
 typedef struct {uint32_t lba,bytes;unsigned sealed;} sd_write_bank;
 typedef struct {sd_write_bank b[2];unsigned head,count;uint32_t reserved;} sd_write_queue;
 static inline uint32_t sd_write_addr(unsigned i){return i?SD_WRITE1:SD_WRITE0;}
