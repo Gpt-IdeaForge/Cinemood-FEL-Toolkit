@@ -74,6 +74,9 @@ jobs:
           bash firmware/usbtest/build.sh
           bash firmware/usbbulk/build.sh
           bash firmware/sdidma/build.sh
+      - name: Verify MSC payloads match committed source
+        if: ${{ !contains(github.event.head_commit.message, '[prepare firmware]') }}
+        run: git diff --exit-code -- internal/usbtest/payload.b64 internal/usbtest/sdmsc.b64
       # Source synchronization is opt-in. The preparatory commit is tested
       # like a release but never publishes a version or overwrites old files.
       - name: Export regenerated MSC payloads for source synchronization
