@@ -107,8 +107,9 @@ func TestMediumOptions(t *testing.T){
   u:=func(n int)int{return units(n,dpi)}
   s:=layoutSpec{width:u(650),height:u(560),dpi:dpi,tool:5,operations:true,log:true,bodyHeight:u(78)}
   checkLayout(t,s);p:=makeLayout(s)
-  if p["ramradio"].y>=p["sdradio"].y||p["sdradio"].y>=p["ramro"].y||p["ramfill"].y!=p["ramradio"].y||p["ramfill"].x<=p["ramsize"].x{t.Fatal("RAM options not on RAM row")}
+  if p["ramro"].y>=p["ramradio"].y||p["ramradio"].y>=p["sdradio"].y||p["ramfill"].y!=p["ramradio"].y||p["ramfill"].x<=p["ramsize"].x{t.Fatal("RAM options not on RAM row")}
   s.sdMedium=true;checkLayout(t,s);p=makeLayout(s)
+  if p["ramro"].y>=p["sdradio"].y{t.Fatal("read-only option follows SD selector")}
   for _,n:=range []string{"ramlabel","ramsize","ramfill"}{if _,ok:=p[n];ok{t.Fatal("RAM-only control in SD layout")}}
  }
 }

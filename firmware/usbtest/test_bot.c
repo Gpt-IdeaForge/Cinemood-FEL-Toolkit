@@ -28,7 +28,7 @@ static void marker(const bot_t*b,uint32_t start,const char*expected){
 static void run(unsigned shift){
  bot_t b;_Alignas(4) uint8_t storage[34];uint8_t *c=storage+shift;bot_init(&b);
  cbw(c,0x12,96,1,6);c[19]=96;assert(!bot_plan(&b,c,31));assert(b.actual==36&&b.wire==96&&!b.status&&!b.stall_in);
- assert(!memcmp(b.data+8,"Idea    Forge USB Disk  ",24));assert(!memcmp(b.data+32,"0704",4));assert(b.csw[8]==60&&b.csw[4]==0x42);
+ assert(!memcmp(b.data+8,"Idea    Forge Disk      ",24));assert(!memcmp(b.data+32,"0704",4));assert(b.csw[8]==60&&b.csw[4]==0x42);
  zeros(&b,36,60);
  cbw(c,0,0,0,6);assert(!bot_plan(&b,c,31));assert(!b.status&&!b.stall_in);
  cbw(c,0x25,8,1,10);assert(!bot_plan(&b,c,31));assert(!b.status&&b.actual==8&&b.wire==8&&be(b.data)==CFT_DISK_BLOCKS-1&&be(b.data+4)==512);

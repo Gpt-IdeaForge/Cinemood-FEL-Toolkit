@@ -178,9 +178,9 @@ func initUI(){
  button("runbulk",idRunBulk,0,0,1,1)
  button("bulkexit",idBulkExit,0,0,1,1)
  add("bulklog","EDIT",0x00a10844,0,0,0,1,1,font)
+ add("ramro","BUTTON",0x00010003,idRAMRO,0,0,1,1,font)
  add("ramradio","BUTTON",0x00010004,idRAMRadio,0,0,1,1,font)
  add("sdradio","BUTTON",0x00010004,idSDRadio,0,0,1,1,font)
- add("ramro","BUTTON",0x00010003,idRAMRO,0,0,1,1,font)
  add("ramfill","BUTTON",0x00010003,idRAMFill,0,0,1,1,font)
  label("ramlabel",0,0,1,1,font)
  add("ramsize","COMBOBOX",0x00210003,idRAMSize,0,0,1,100,font)
@@ -218,24 +218,24 @@ func viewFor(r result) connectionView {
  case "msc_driver_timeout":
   v.status=tr("○  Драйвер USB-диска не готов за 30 с","○  USB disk driver not ready within 30 s")
   v.detail=r.detail;v.heading="USB Mass Storage"
-  v.body=tr("Windows обнаружила USB-устройство, но рабочий USBSTOR не подтверждён. Если диск безопасно извлечён, удерживайте «Вправо».","Windows detected a USB device, but an active USBSTOR driver was not confirmed. If the disk is safely removed, hold Right.")
+  v.body=tr("Windows обнаружила USB-устройство, но рабочий USBSTOR не подтверждён. Если диск безопасно извлечён, удерживайте кнопку «Вправо» на кубике в течение 3 секунд.","Windows detected a USB device, but an active USBSTOR driver was not confirmed. If the disk is safely removed, hold the Right button on the projector for 3 seconds.")
  case "usbtest":
   v.status=tr("●  USB-диск обнаружен Windows","●  Windows disk interface detected")
   v.detail=r.detail;v.heading="USB Mass Storage"
-  v.body=tr("Обычное извлечение Windows сохраняет режим USB-диска и данные RAM при питании: можно подключить к другому ПК. Кнопка Toolkit возвращает в FEL (нужны права администратора); данные RAM теряются. Или удерживайте «Вправо».","Normal Windows safe removal retains USB disk mode and RAM data while powered, ready for another PC. Toolkit eject returns to FEL (administrator rights required) and loses RAM data. Or hold Right.")
+  v.body=tr("Обычное извлечение Windows сохраняет режим USB-диска и данные RAM при питании: можно подключить к другому ПК. Кнопка Toolkit возвращает в FEL (нужны права администратора); данные RAM теряются. Или после безопасного извлечения удерживайте кнопку «Вправо» на кубике в течение 3 секунд.","Normal Windows safe removal retains USB disk mode and RAM data while powered, ready for another PC. Toolkit eject returns to FEL (administrator rights required) and loses RAM data. Or after safe removal hold the Right button on the projector for 3 seconds.")
  case "usbtest_ejected":
   v.status=tr("○  USB-диск извлечён","○  USB disk ejected")
   v.detail=r.detail;v.heading="USB Mass Storage"
-  v.body=tr("Windows завершила работу с диском. Mass Storage сохраняется. Можно переподключить USB к другому ПК; для FEL удерживайте «Вправо».","Windows removed the disk. MSC is retained. Reconnect USB to another PC; hold Right to return to FEL.")
+  v.body=tr("Windows завершила работу с диском. Mass Storage сохраняется. Можно переподключить USB к другому ПК; для FEL удерживайте кнопку «Вправо» на кубике в течение 3 секунд.","Windows removed the disk. MSC is retained. Reconnect USB to another PC; hold the Right button on the projector for 3 seconds to return to FEL.")
  case "usbtest_lost":
   v.status=tr("○  USB-диск больше не обнаружен","○  USB disk no longer detected")
   v.heading="USB Mass Storage"
-  v.body=tr("При отключении USB кубик остаётся в MSC, пока есть питание. Подключите кабель снова или удерживайте «Вправо» для FEL.","With power maintained, unplugging USB retains MSC. Reconnect or hold Right for FEL.")
+  v.body=tr("При отключении USB кубик остаётся в режиме USB-диска, пока есть питание. Подключите кабель снова или для возврата в FEL удерживайте кнопку «Вправо» на кубике в течение 3 секунд.","With power maintained, unplugging USB retains disk mode. Reconnect or hold the Right button on the projector for 3 seconds to return to FEL.")
  case "usbtest_wait":
   v.status=tr("○  Ожидаем USB","○  Waiting for USB")
   v.detail=r.detail;v.heading=tr("Переключение интерфейса","Switching interface")
   v.body=tr("Ожидаем обнаружения Windows.","Waiting for Windows detection.")
-  if r.detail!=""{v.status=tr("○  USB-диск обнаружен, не активен","○  USB disk detected, inactive");v.heading=tr("Возврат в FEL","Return to FEL");v.body=tr("Если диск извлечён, удерживайте «Вправо» около 3 секунд или переподключите кабель. Статус обновится автоматически.","If the disk has been ejected, hold Right for about 3 seconds or reconnect the cable. The status updates automatically.")}
+  if r.detail!=""{v.status=tr("○  USB-диск обнаружен, не активен","○  USB disk detected, inactive");v.heading=tr("Возврат в FEL","Return to FEL");v.body=tr("Если диск извлечён, удерживайте кнопку «Вправо» на кубике в течение 3 секунд или переподключите кабель. Статус обновится автоматически.","If the disk has been ejected, hold the Right button on the projector for 3 seconds or reconnect the cable. The status updates automatically.")}
  case "ready":
   v.status=tr("●  FEL с драйвером · Allwinner A33","●  FEL with driver · Allwinner A33")
   v.detail=fmt.Sprintf("USB 1F3A:EFE8  |  WinUSB  |  SoC 0x%04X  |  FEL %d\r\nScratchpad: 0x%08X",r.ver.SoC,r.ver.Protocol,r.ver.Scratchpad)
@@ -262,7 +262,7 @@ func viewFor(r result) connectionView {
  case "handoff_timeout","session_mismatch":
   v.status=tr("○  Переход USB не подтверждён","○  USB transition unconfirmed")
   v.detail=r.detail;v.heading=tr("Восстановление соединения","Recover connection")
-  v.body=tr("Ожидаемый интерфейс или физический USB-порт не подтверждён. Другому устройству команды не отправляются. Если диск уже безопасно извлечён, используйте «Вправо». При необходимости выполните холодный перезапуск и снова войдите в FEL.","The expected interface or physical USB port was not confirmed. No commands are sent to another device. If the disk is safely removed, hold Right. If necessary, cold restart and re-enter FEL.")
+  v.body=tr("Ожидаемый интерфейс или физический USB-порт не подтверждён. Другому устройству команды не отправляются. Если диск уже безопасно извлечён, удерживайте кнопку «Вправо» на кубике в течение 3 секунд. При необходимости выполните холодный перезапуск и снова войдите в FEL.","The expected interface or physical USB port was not confirmed. No commands are sent to another device. If the disk is safely removed, hold the Right button on the projector for 3 seconds. If necessary, cold restart and re-enter FEL.")
   if strings.HasPrefix(r.key,"USB\\VID_1F3A&PID_EFE8"){v.linkText=tr("Подтвердить холодный перезапуск","Confirm cold restart");v.linkURL="confirm-recovery"}
  case "openerror","error":
   v.status=tr("●  FEL с драйвером · нет ответа","●  FEL with driver · no response")

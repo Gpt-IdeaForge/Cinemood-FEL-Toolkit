@@ -43,14 +43,14 @@ int ramdisk_init(uint8_t*d,uint32_t blocks,unsigned fill,uint32_t seed){
  b[0]=0xeb;b[1]=0x58;b[2]=0x90;bytes(b+3,"MSDOS5.0",8);w16(b+11,512);b[13]=1;w16(b+14,RESERVED);b[16]=2;
  b[21]=0xf8;w16(b+24,63);w16(b+26,255);w32(b+28,START);w32(b+32,part);w32(b+36,fat);
  w32(b+44,2);w16(b+48,1);w16(b+50,6);b[64]=0x80;b[66]=0x29;w32(b+67,seed);
- bytes(b+71,"IdeaForge  ",11);bytes(b+82,"FAT32   ",8);w16(b+510,0xaa55);bytes(b+6*512,b,512);
+ bytes(b+71,"Idea Forge ",11);bytes(b+82,"FAT32   ",8);w16(b+510,0xaa55);bytes(b+6*512,b,512);
  uint8_t*fs=b+512;w32(fs,0x41615252);w32(fs+484,0x61417272);w32(fs+488,clusters-used);w32(fs+492,FIRST+BENCH+big);w32(fs+508,0xaa550000);bytes(b+7*512,fs,512);
  uint8_t*f=b+RESERVED*512;w32(f,0x0ffffff8);w32(f+4,0xffffffff);
  for(unsigned c=2;c<FIRST;c++)w32(f+c*4,0x0fffffff);
  chain(f,FIRST,BENCH);chain(f,FIRST+BENCH,big);bytes(f+fat*512,f,fat*512);
- static const char readme[]="IdeaForge USB Disk\r\nCinemood FEL Toolkit\r\nVolatile RAM disk. Data is lost when leaving Mass Storage.\r\n";
+ static const char readme[]="Idea Forge USB Disk\r\nCinemood FEL Toolkit\r\nVolatile RAM disk. Data is lost when leaving Mass Storage.\r\n";
  static const char info[]="benchmark.bin: 32 MiB. largefile.bin: half the disk size. Pseudorandom test data.\r\n";
- uint8_t*r=cluster(d,data,2);entry(r,"IdeaForge  ",8,0,0);entry(r+32,"README  TXT",0x20,3,sizeof(readme)-1);entry(r+64,"DOCS       ",0x10,4,0);
+ uint8_t*r=cluster(d,data,2);entry(r,"Idea Forge ",8,0,0);entry(r+32,"README  TXT",0x20,3,sizeof(readme)-1);entry(r+64,"DOCS       ",0x10,4,0);
  file(r+96,"BENCHM~1BIN","benchmark.bin",FIRST,BENCH*512u);
  file(r+160,"LARGEF~1BIN","largefile.bin",FIRST+BENCH,big*512u);
  bytes(cluster(d,data,3),readme,sizeof(readme)-1);

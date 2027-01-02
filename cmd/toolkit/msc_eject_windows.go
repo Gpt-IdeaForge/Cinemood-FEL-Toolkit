@@ -81,7 +81,7 @@ func handleMSCEject(){
  }
  if mscEjectWaiting&&!time.Now().Before(mscEjectDeadline){
   mscEjectWaiting=false
-  mscEjectNotice=tr("Возврат в FEL не подтверждён. Не повторяйте запись или сброс вслепую. Если работа с диском завершена, можно удержать «Вправо».","FEL return not confirmed. Do not blindly retry writing or resetting. If disk activity is finished, hold Right.")
+  mscEjectNotice=tr("Возврат в FEL не подтверждён. Не повторяйте запись или сброс вслепую. Если работа с диском завершена, удерживайте кнопку «Вправо» на кубике в течение 3 секунд.","FEL return not confirmed. Do not blindly retry writing or resetting. If disk activity is finished, hold the Right button on the projector for 3 seconds.")
   usbTestLine(mscEjectNotice);render()
  }
 }

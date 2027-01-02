@@ -20,12 +20,12 @@ static void check(unsigned blocks){
  uint8_t*b=d+512u*2048;
  assert(u16(d+510)==0xaa55&&d[450]==0x0c&&u32(d+454)==2048&&u32(d+458)==blocks-2048);
  assert(u16(b+11)==512&&b[13]==1&&b[16]==2&&u16(b+510)==0xaa55&&u32(b+44)==2);
- assert(memcmp(b,b+6*512,512)==0&&!memcmp(b+71,"IdeaForge  ",11));
+ assert(memcmp(b,b+6*512,512)==0&&!memcmp(b+71,"Idea Forge ",11));
  unsigned fat=u32(b+36),data=2048+u16(b+14)+2*fat;
  uint8_t*f=b+512*u16(b+14),*root=d+512*data;
  assert(!memcmp(f,f+512*fat,512*fat));
  assert((blocks-data)>65525&&fat*128>=blocks-data+2);
- assert(!memcmp(root,"IdeaForge  ",11)&&!memcmp(root+32,"README  TXT",11)&&!memcmp(root+64,"DOCS       ",11));
+ assert(!memcmp(root,"Idea Forge ",11)&&!memcmp(root+32,"README  TXT",11)&&!memcmp(root+64,"DOCS       ",11));
  assert(root[96]==0x41&&root[107]==0x0f&&!memcmp(root+128,"BENCHM~1BIN",11));
  assert(root[160]==0x41&&root[171]==0x0f&&!memcmp(root+192,"LARGEF~1BIN",11));
  assert(u32(root+128+28)==32u*1024*1024&&u32(root+192+28)==sz/2);

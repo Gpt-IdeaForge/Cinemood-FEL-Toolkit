@@ -139,3 +139,16 @@ func TestEjectConfirmationByMedium(t *testing.T){
   for _,s:=range []string{ram,sd,unknown}{if strings.Contains(s,"USB Image Tool")||strings.Contains(s,"MSC"){t.Fatal("old eject prompt")}}
  }
 }
+
+func TestUSBConnectPrompts(t *testing.T){
+ defer func(){english=false}()
+ for _,en:=range []bool{false,true}{
+  english=en
+  ram:=usbConnectPrompt(864,false,false)
+  want:=tr("Подключить RAM-диск 864 МиБ (чтение и запись)?","Connect RAM disk 864 MiB (read/write)?")
+  if ram!=want{t.Fatalf("RAM confirmation: %s",ram)}
+  if strings.Contains(usbConnectPrompt(864,true,false),"FEL"){t.Fatal("RAM prompt contains technical details")}
+  if !strings.Contains(usbConnectPrompt(128,true,true),"FEL"){t.Fatal("missing SD RO transition warning")}
+  if !strings.Contains(usbConnectPrompt(128,false,true),"System Volume Information"){t.Fatal("missing SD RW warning")}
+ }
+}

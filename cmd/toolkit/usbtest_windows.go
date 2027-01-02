@@ -54,25 +54,28 @@ func usbTestBody()string{
  if usbTestSession{
   if last.state==stateMSCParent||last.state==stateMSCParentTimeout||last.state==stateMSCDriverTimeout{return viewFor(last).body}
   if last.state==stateHandoffTimeout||last.state==stateMismatch||last.state==stateBlocked||last.state==stateMSCLost||last.state==stateMSCEjected{return viewFor(last).body}
-  if last.state=="usbtest"&&usbSessionSD{mode:=tr("чтение и запись, write-back","read/write, write-back");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("Windows обнаружила диск. SD-карта по CSD %.2f ГБ (%s). Обычное извлечение Windows сохраняет режим USB-диска для другого ПК. Кнопка Toolkit возвращает в FEL (нужны права администратора); или удерживайте «Вправо».","Windows detected a disk. SD card capacity from CSD %.2f GB (%s). Normal Windows safe removal retains USB disk mode for another PC. Toolkit eject returns to FEL (administrator rights required); or hold Right."),float64(usbSessionBlocks)*512/1e9,mode)}
-  if last.state=="usbtest"{mode:=tr("чтение и запись","read/write");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("RAM-диск %d МиБ (%s). Обычное извлечение Windows сохраняет режим USB-диска и данные в RAM при питании: можно подключить к другому ПК. Кнопка Toolkit возвращает в FEL (нужны права администратора); данные RAM теряются. Или удерживайте «Вправо».","RAM disk %d MiB (%s). Normal Windows safe removal retains USB disk mode and RAM data while powered, ready for another PC. Toolkit eject returns to FEL (administrator rights required) and loses RAM data. Or hold Right."),usbSessionMiB,mode)}
+  if last.state=="usbtest"&&usbSessionSD{mode:=tr("чтение и запись, write-back","read/write, write-back");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("Windows обнаружила диск. SD-карта по CSD %.2f ГБ (%s). Обычное извлечение Windows сохраняет режим USB-диска для другого ПК. Кнопка Toolkit возвращает в FEL (нужны права администратора); или после безопасного извлечения удерживайте кнопку «Вправо» на кубике в течение 3 секунд.","Windows detected a disk. SD card capacity from CSD %.2f GB (%s). Normal Windows safe removal retains USB disk mode for another PC. Toolkit eject returns to FEL (administrator rights required); or after safe removal hold the Right button on the projector for 3 seconds."),float64(usbSessionBlocks)*512/1e9,mode)}
+  if last.state=="usbtest"{mode:=tr("чтение и запись","read/write");if usbSessionReadOnly{mode=tr("только чтение","read-only")};return fmt.Sprintf(tr("RAM-диск %d МиБ (%s). Обычное извлечение Windows сохраняет режим USB-диска и данные в RAM при питании: можно подключить к другому ПК. Кнопка Toolkit возвращает в FEL (нужны права администратора); данные RAM теряются. Или после безопасного извлечения удерживайте кнопку «Вправо» на кубике в течение 3 секунд.","RAM disk %d MiB (%s). Normal Windows safe removal retains USB disk mode and RAM data while powered, ready for another PC. Toolkit eject returns to FEL (administrator rights required) and loses RAM data. Or after safe removal hold the Right button on the projector for 3 seconds."),usbSessionMiB,mode)}
   if last.state=="ready"&&!dirty{return tr("FEL снова подтверждён. Можно снова подключить диск или вернуться назад.","FEL is verified again. Reconnect the disk or go back.")}
   return tr("Ожидаем USB Mass Storage или возврат в FEL. Если удержание «Вправо» не помогло, выключите кубик и снова войдите в FEL вручную.","Waiting for USB Mass Storage or FEL re-entry. If holding Right does not help, power off and enter FEL manually.")
  }
- if usbUseSD{return tr("SD-карта: весь физический диск. MMC2 IDMA 50 МГц / 4 бита. Не форматируйте разделы.","SD card: entire physical disk. MMC2 IDMA 50 MHz / 4-bit. Do not format partitions.")}
+ if usbUseSD{return tr("SD-карта: весь физический диск.","SD card: entire physical disk.")}
  return fmt.Sprintf(tr("RAM-диск %d МиБ. High Speed: двойной FIFO и DMA IN/OUT. В Full Speed — PIO. Данные теряются при выходе.","%d MiB RAM disk. High Speed: double FIFO and DMA IN/OUT. Full Speed uses PIO. Data is lost on exit."),usbMiB)
+}
+func usbConnectPrompt(mib int,ro,useSD bool)string{
+ if useSD{
+  if ro{return tr("Подключить SD-карту только для чтения? FEL временно исчезнет.","Connect the SD card read-only? FEL will temporarily disappear.")}
+  return tr("ВНИМАНИЕ: экспериментальная запись на физическую SD-карту. Windows может самостоятельно записывать данные, в том числе в System Volume Information. Включён кэш отложенной записи: при внезапном отключении данные могут быть потеряны. Используйте резервную копию и безопасное извлечение. Продолжить?","WARNING: experimental write access to the physical SD card. Windows may write data by itself, including to System Volume Information. Write-back caching is enabled: sudden disconnection may lose data. Use a backup and safely eject. Continue?")
+ }
+ mode:=tr("чтение и запись","read/write");if ro{mode=tr("только чтение","read-only")}
+ return fmt.Sprintf(tr("Подключить RAM-диск %d МиБ (%s)?","Connect RAM disk %d MiB (%s)?"),mib,mode)
 }
 func queueUSBTest(){
  if page!=5||!canUseFEL()||usbTestSession{return}
  g,key,mib,ro,useSD:=generation,last.key,usbMiB,usbReadOnly,usbUseSD
  if useSD{mib=128}
  if !fel.RAMSizeOK(mib){return}
- mode:=tr("чтение и запись","read/write");if ro{mode=tr("только чтение","read-only")}
- prompt:=fmt.Sprintf(tr("Подключить RAM-диск %d МиБ (%s)? Для CINEMOOD IVI A33 с 1 ГиБ DDR3L. FEL временно исчезнет; SD не используется. Все данные RAM-диска исчезнут при выходе.","Connect a %d MiB RAM disk (%s)? For CINEMOOD IVI A33 with 1 GiB DDR3L. FEL will temporarily disappear; SD is not used. All RAM disk data is lost on exit."),mib,mode)
- if useSD{prompt=tr("Подключить SD-карту только для чтения? FEL временно исчезнет.","Connect the SD card read-only? FEL will temporarily disappear.")}
- if useSD&&!ro{
-  prompt=tr("ВНИМАНИЕ: экспериментальная запись на физическую SD-карту. Windows может самостоятельно записывать данные, в том числе в System Volume Information. Включён кэш отложенной записи: при внезапном отключении данные могут быть потеряны. Используйте резервную копию и безопасное извлечение. Продолжить?","WARNING: experimental write access to the physical SD card. Windows may write data by itself, including to System Volume Information. Write-back caching is enabled: sudden disconnection may lose data. Use a backup and safely eject. Continue?")
- }else if !ro{prompt+="\r\n"+tr("Запись экспериментальна. Не храните единственную копию файлов; сначала проверьте DMA OUT в USB Bulk Benchmark.","Write mode is experimental. Do not store your only copy of files; test DMA OUT in USB Bulk Benchmark first.")}
+ prompt:=usbConnectPrompt(mib,ro,useSD)
  ans,_,_:=msgBox.Call(mainWindow,uintptr(unsafe.Pointer(w(prompt))),uintptr(unsafe.Pointer(w(windowTitle))),0x124)
  if ans!=6||generation!=g||!canUseFEL()||last.key!=key{return}
  serial,e:=usbtest.Serial();if e!=nil{usbTestLine(e.Error());render();return}

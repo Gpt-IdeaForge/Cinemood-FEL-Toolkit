@@ -147,6 +147,7 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   }
   y+=u(6)
  }else if s.tool==5{
+  put("ramro",m,y,u(190),u(24));y+=u(28)+u(5)
   put("ramradio",m,y,u(135),u(24))
   if !s.sdMedium{
    put("ramlabel",m+u(145),y+u(3),u(58),u(20))
@@ -155,7 +156,6 @@ func makeLayout(s layoutSpec)map[string]uiRect{
   }
   y+=u(27)
   put("sdradio",m,y,u(190),u(24));y+=u(27)
-  put("ramro",m+u(18),y,u(190),u(24));y+=u(28)+u(5)
   bw:=(content-gap)/2;put("runusbtest",m,y,bw,u(32));put("mscexit",m+bw+gap,y,content-bw-gap,u(32));y+=u(32)+u(12)
  }else if s.tool==6{
   bw:=(content-gap)/2;put("runbulk",m,y,bw,u(32));put("bulkexit",m+bw+gap,y,content-bw-gap,u(32));y+=u(32)+u(12)

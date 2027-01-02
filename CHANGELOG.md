@@ -1,5 +1,12 @@
 # История изменений / Changelog
 
+## 0.7.6 — уточнение интерфейса и имён USB-диска
+
+- Общий флаг «Только чтение» расположен над RAM/SD; логика защиты не меняется. RAM-only параметры остаются на строке RAM и скрываются при выборе SD.
+- Короткий вопрос подключения RAM, краткое описание SD. Предупреждение Windows о самостоятельной записи и write-back сохранено для SD RW. Пояснение к физическому выходу: после безопасного извлечения держать кнопку «Вправо» на кубике 3 секунды.
+- USB Mass Storage Manufacturer = Idea Forge, Product = Idea Forge USB Disk. SCSI Vendor = Idea (макс. 8 байт), Product = Forge Disk (поле 16 байт). Ожидаемое имя Windows: Idea Forge Disk USB Device. FAT32 RAM volume label = Idea Forge в BPB и корневом каталоге.
+- SD/RAM data paths, DMA, clocks, buffer sizes, terminal exit, VID/PID/revision and generated serial unchanged. Rebuild MSC payloads for string changes only. Persistent hardware-derived serials postponed to 0.8.x.
+
 ## 0.7.5 — финальный кандидат стабилизации
 
 - RAM-диск 864 МиБ по умолчанию: 128 МиБ зарезервировано ниже диска и 32 МиБ выше. Проверка 4 КиБ на каждой границе 128-МиБ диапазонов и в конце неполного диапазона. Сохранены 128/256/512 МиБ. Требуется аппаратная приёмка нового размера.

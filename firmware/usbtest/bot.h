@@ -3,9 +3,9 @@
 #include <stdint.h>
 /* Stable identity; never encode medium presence or write protection in names. */
 #define CFT_SCSI_VENDOR "Idea    "
-#define CFT_SCSI_PRODUCT "Forge USB Disk  "
-#define CFT_USB_MANUFACTURER "IdeaForge"
-#define CFT_USB_PRODUCT "IdeaForge USB Disk"
+#define CFT_SCSI_PRODUCT "Forge Disk      "
+#define CFT_USB_MANUFACTURER "Idea Forge"
+#define CFT_USB_PRODUCT "Idea Forge USB Disk"
 /* Synthetic, immutable 16 MiB medium. No allocation proportional to capacity. */
 #define CFT_DISK_BLOCKS 32768u
 #define CFT_DISK_BLOCK_SIZE 512u
