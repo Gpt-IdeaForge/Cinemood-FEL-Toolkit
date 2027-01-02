@@ -29,7 +29,7 @@ The USB ID is shared by other Allwinner processors. Successful A33 verification 
 
 ## 2. Preparation
 
-- Windows 10/11 x64; a working USB data cable; a sufficiently charged projector.
+- Windows 10/11 x64; a working USB data cable. Battery charge is not required for entering FEL on the tested projector (see method B). A sufficient charge and reliable power are recommended for lengthy operations, especially SD writes.
 - Connect only one FEL device and close other flashing utilities.
 - Back up important data. Do not erase or format the card to enter FEL.
 
@@ -55,10 +55,12 @@ The `efex` command is firmware-specific. Expect USB ID `1F3A:EFE8` afterward. AD
 
 ### B. Physical buttons (without ADB or disassembly)
 
-1. Shut down the projector normally and disconnect USB.
+This method was also tested with a fully discharged battery: no preliminary charging is required to enter FEL on the tested projector.
+
+1. Shut down the projector normally if it is still on, and disconnect USB.
 2. Press and hold the **Right** navigation button.
-3. Connect the USB cable to the PC.
-4. Switch on using Power.
+3. Connect the USB cable to the PC. If the battery is fully discharged, wait 0.5–1 second while continuing to hold Right.
+4. Press Power once.
 5. While holding Right, briefly press Power three times (roughly 0.5 seconds apart).
 6. Wait and release Right.
 
