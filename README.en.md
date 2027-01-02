@@ -57,7 +57,7 @@ The `efex` command is firmware-specific. Expect USB ID `1F3A:EFE8` afterward. AD
 
 This method was also tested with a fully discharged battery: no preliminary charging is required to enter FEL on the tested projector.
 
-1. Shut down the projector normally if it is still on, and disconnect USB.
+1. If the projector is still on, prefer a normal shutdown. If this does not work, force a hardware shutdown by holding the Power button for **at least 30 seconds**. If possible, wait for data writes to finish first. Disconnect USB.
 2. Press and hold the **Right** navigation button.
 3. Connect the USB cable to the PC. If the battery is fully discharged, wait 0.5–1 second while continuing to hold Right.
 4. Press Power once.
