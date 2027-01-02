@@ -220,7 +220,7 @@ func viewFor(r result) connectionView {
   v.status=tr("●  FEL с драйвером · Allwinner A33","●  FEL with driver · Allwinner A33")
   v.detail=fmt.Sprintf("USB 1F3A:EFE8  |  WinUSB  |  SoC 0x%04X  |  FEL %d\r\nScratchpad: 0x%08X",r.ver.SoC,r.ver.Protocol,r.ver.Scratchpad)
   v.heading=tr("Устройство готово","Device ready")
-  v.body=tr("Соединение подтверждено ответом BootROM.\r\nНажмите «Далее», чтобы перейти к операциям.\r\nНаличие SD-карты не требуется.","The BootROM response confirms the connection.\r\nClick Next to continue to operations.\r\nAn SD card is not required.")
+  v.body=tr("Соединение подтверждено ответом BootROM. Наличие SD-карты не требуется.\r\nНе рекомендуется работать при низком заряде аккумулятора. Вход в FEL проверен при нормальном заряде и полном разряде; перед операциями зарядите кубик.\r\nНажмите «Далее», чтобы перейти к операциям.","The BootROM response confirms the connection. An SD card is not required.\r\nUsing Toolkit with a low battery is not recommended. FEL entry has been verified with a normal charge and a fully discharged battery; charge the projector before operations.\r\nClick Next to continue to operations.")
  case "driver":
   v.status=tr("●  FEL без драйвера WinUSB","●  FEL without WinUSB driver")
   v.detail=tr("USB 1F3A:EFE8  |  Драйвер: ","USB 1F3A:EFE8  |  Driver: ")+r.driver
